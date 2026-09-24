@@ -1,0 +1,21 @@
+# Environment & secrets
+.env
+.venv/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Local checkpoints / data (later stages)
+*.db
+*.sqlite3
+data/
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
