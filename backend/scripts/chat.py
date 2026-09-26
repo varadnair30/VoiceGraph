@@ -19,13 +19,19 @@ from dotenv import load_dotenv
 
 load_dotenv()  # must run before graph imports so LangSmith env vars apply
 
+import sys
+
 from langchain_core.messages import HumanMessage
 
 from app.graph.build import build_graph
+from app.rag.retriever import QdrantConnectionError
 
 
 def main() -> None:
-    graph = build_graph()
+    try:
+        graph = build_graph()
+    except QdrantConnectionError as exc:
+        sys.exit(f"[rag] {exc}")
     print("VoiceGraph — Stage 1: RAG (type 'exit' to quit)")
     while True:
         question = input("\nYou: ").strip()

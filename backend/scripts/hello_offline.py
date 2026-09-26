@@ -1,13 +1,13 @@
-"""Stage 0 — offline demo: run the REAL graph with a fake LLM (no API key).
+"""Offline demo: run the REAL graph with a fake LLM and retriever (no API key, no Qdrant).
 
 Run from the repo root:
 
     uv run python backend/scripts/hello_offline.py
 
 The graph, state schema, reducer, and invoke() path are 100% real — only the
-model is swapped (GenericFakeChatModel). This is the same dependency-injection
-trick the tests use, and it's how you'll keep iterating when you don't want to
-burn API credits.
+model (GenericFakeChatModel) and retriever (FakeRetriever) are swapped. This
+is the same dependency-injection trick the tests use, and it's how you'll keep
+iterating when you don't want to burn API credits.
 """
 
 from langchain_core.documents import Document

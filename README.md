@@ -74,10 +74,15 @@ uv run python backend/scripts/ingest.py     # data/ -> chunk -> embed -> Qdrant
 uv run python backend/scripts/chat.py       # terminal RAG chat with citations
 ```
 
-> **Qdrant fallback:** if the Qdrant server is unreachable, the app
-> automatically uses Qdrant's *embedded local mode* (data persisted in
-> `.qdrant_local/`, zero Docker required) — handy for dev. The Docker
-> server is the intended target from Stage 8 onward.
+> **Qdrant mode** (`QDRANT_MODE` in `.env`):
+> - `auto` (default) — use the Docker server; if it's unreachable, fall back
+>   to Qdrant's *embedded local mode* (`.qdrant_local/`, zero Docker) with a
+>   warning. The two hold **separate data**, so ingest and chat must hit the same one.
+> - `server` — Docker server only; fails loudly if it's down.
+> - `local` — embedded only. One process at a time: quit `chat.py` before
+>   running `ingest.py`.
+>
+> The Docker server is the intended target from Stage 8 onward.
 
 ## Repo layout
 

@@ -7,12 +7,14 @@ Run from the repo root (Qdrant must be up: `docker compose up -d`):
 """
 
 import argparse
+import sys
 
 from dotenv import load_dotenv
 
 load_dotenv()
 
 from app.rag.ingest import ingest
+from app.rag.retriever import QdrantConnectionError
 
 
 def main() -> None:
@@ -20,7 +22,10 @@ def main() -> None:
     parser.add_argument("--dir", default=None, help="Override the data directory")
     args = parser.parse_args()
 
-    stats = ingest(args.dir)
+    try:
+        stats = ingest(args.dir)
+    except QdrantConnectionError as exc:
+        sys.exit(f"[rag] {exc}")
     if stats["files"] == 0:
         print("No documents found. Drop .pdf / .md / .txt files into data/ first.")
     else:

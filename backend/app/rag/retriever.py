@@ -1,10 +1,14 @@
 """Qdrant-backed retriever — the graph's read path into the vector store.
 
-Client selection (infrastructure fallback, by detection):
-  1. Try the Qdrant server at settings.qdrant_url (docker compose).
-  2. If unreachable, fall back to Qdrant's EMBEDDED local mode — same
-     client API, data persisted under settings.qdrant_local_path, zero
-     Docker required. Dev-only convenience; Stage 8 pins the server.
+Client selection is controlled by settings.qdrant_mode:
+  - "server": the Qdrant server at settings.qdrant_url (docker compose).
+    Fails loudly if unreachable — no silent switch to a different store.
+  - "local":  Qdrant's EMBEDDED mode — same client API, data persisted under
+    settings.qdrant_local_path, zero Docker. The folder is locked by one
+    process at a time (e.g. quit chat.py before running ingest.py).
+  - "auto":   try the server, fall back to local mode with a warning
+    (infrastructure fallback, by detection). Note the two stores hold
+    SEPARATE data — ingest and chat must land on the same one.
 """
 
 from langchain_openai import OpenAIEmbeddings
@@ -14,19 +18,56 @@ from qdrant_client import QdrantClient
 from app.config import settings
 
 
+class QdrantConnectionError(RuntimeError):
+    """Qdrant could not be opened; the message says what to do about it."""
+
+
 def get_embeddings() -> OpenAIEmbeddings:
     return OpenAIEmbeddings(model=settings.embedding_model)
 
 
-def get_qdrant_client() -> QdrantClient:
+def _server_client() -> QdrantClient:
+    client = QdrantClient(url=settings.qdrant_url, timeout=3)
+    client.get_collections()  # ping — raises if the server is down
+    print(f"[rag] Qdrant server mode ({settings.qdrant_url})")
+    return client
+
+
+def _local_client() -> QdrantClient:
     try:
-        client = QdrantClient(url=settings.qdrant_url, timeout=3)
-        client.get_collections()  # ping — raises if the server is down
-        print(f"[rag] Qdrant server mode ({settings.qdrant_url})")
-        return client
-    except Exception:
-        print(f"[rag] Qdrant server unreachable — embedded local mode ({settings.qdrant_local_path})")
-        return QdrantClient(path=settings.qdrant_local_path)
+        client = QdrantClient(path=settings.qdrant_local_path)
+    except RuntimeError as exc:
+        if "already accessed" not in str(exc):
+            raise
+        raise QdrantConnectionError(
+            f"Local Qdrant storage '{settings.qdrant_local_path}' is in use by "
+            "another process (embedded mode allows only one at a time). Close "
+            "the other script (e.g. chat.py), or start the server with "
+            "`docker compose up -d` and set QDRANT_MODE=server."
+        ) from exc
+    print(f"[rag] Qdrant embedded local mode ({settings.qdrant_local_path})")
+    return client
+
+
+def get_qdrant_client() -> QdrantClient:
+    if settings.qdrant_mode == "local":
+        return _local_client()
+
+    try:
+        return _server_client()
+    except Exception as exc:
+        if settings.qdrant_mode == "server":
+            raise QdrantConnectionError(
+                f"Qdrant server unreachable at {settings.qdrant_url} "
+                "(QDRANT_MODE=server). Start it with `docker compose up -d`."
+            ) from exc
+
+    print(
+        f"[rag] WARNING: Qdrant server unreachable at {settings.qdrant_url} — "
+        "falling back to embedded local mode. Local data is separate from the "
+        "server's; set QDRANT_MODE to 'server' or 'local' to pin one."
+    )
+    return _local_client()
 
 
 def get_vector_store(client: QdrantClient | None = None) -> QdrantVectorStore:
