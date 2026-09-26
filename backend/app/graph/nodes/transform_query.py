@@ -41,7 +41,7 @@ def make_transform_query_node(model: BaseChatModel, corpus_description: str):
     system_prompt = REWRITE_PROMPT.format(corpus_description=corpus_description)
 
     def transform_query(state: AgentState) -> dict:
-        question = state["messages"][-1].content
+        question = state["question"]  # standalone (Stage 3), so follow-ups make sense
         previous = state["search_query"]
         response = model.invoke(
             [
@@ -54,7 +54,7 @@ def make_transform_query_node(model: BaseChatModel, corpus_description: str):
         rewritten = response.content.strip().strip('"') or previous
         return {
             "search_query": rewritten,
-            "retrieval_retries": state.get("retrieval_retries", 0) + 1,
+            "retrieval_retries": state["retrieval_retries"] + 1,
         }
 
     return transform_query

@@ -51,7 +51,8 @@ in LangSmith traces) and **by detection at the infrastructure layer**.
 | 0 | Single-node graph, terminal chat | State, nodes, reducers, `compile()`/`invoke()` | ✅ |
 | 1 | Ingestion → Qdrant; `retrieve → generate` with citations | Multi-node composition | ✅ |
 | 2 | `grade_documents` + `transform_query` loop (capped) | **Conditional edges + cycles** | ✅ |
-| 3 | SqliteSaver + `thread_id`; `reflect` node | Checkpointers, threads, reflection | ⬜ |
+| 3a | SqliteSaver + `thread_id`; `contextualize_question` for follow-ups | Checkpointers, threads, per-turn state | ✅ |
+| 3b | `reflect` node (answer critic, capped regeneration) | Reflection — the second cycle | ⬜ |
 | 4 | `interrupt()` human gate → Tavily web search | Durable human-in-the-loop | ⬜ |
 | 5 | FastAPI `/chat` + `astream_events` → SSE | Streaming, async invocation | ⬜ |
 | 6 | Deepgram streaming STT + sentence-streamed ElevenLabs TTS + filler audio | I/O-agnostic graph; latency engineering | ⬜ |
@@ -72,6 +73,8 @@ uv run pytest           # offline, mocked — no API key needed
 docker compose up -d                        # Qdrant (optional — see note below)
 uv run python backend/scripts/ingest.py     # sync data/ -> Qdrant (only new/changed chunks are embedded)
 uv run python backend/scripts/chat.py       # terminal RAG chat with citations (auto-syncs data/)
+uv run python backend/scripts/chat.py --last            # resume the most recent conversation
+uv run python backend/scripts/chat.py --thread <id>     # resume a specific one (/new inside chat starts fresh)
 uv run python backend/scripts/ingest.py --reset   # wipe the collection and re-embed from scratch
 ```
 

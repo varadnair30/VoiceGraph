@@ -1,0 +1,212 @@
+"""Stage 3a tests — conversation memory (checkpointer + threads), fully offline.
+
+InMemorySaver for most tests; a real SqliteSaver on a tmp_path file for the
+restart test (proves state — including Document objects — round-trips
+through serialization, not just that the happy path works).
+
+Every invoke on a checkpointed graph needs {"configurable": {"thread_id": ...}}.
+"""
+
+import sqlite3
+
+from langchain_core.documents import Document
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.checkpoint.sqlite import SqliteSaver
+from pydantic import Field
+
+from app.graph.build import build_graph
+
+DOCS = [
+    Document(
+        page_content="A conditional edge routes to the next node based on state.",
+        metadata={"source": "langgraph_basics.md"},
+    ),
+    Document(
+        page_content="A retry counter in state caps the loop so it always terminates.",
+        metadata={"source": "agentic_rag.md"},
+    ),
+]
+
+
+class FakeRetriever:
+    def __init__(self, docs):
+        self.docs = docs
+        self.seen_queries: list[str] = []
+
+    def invoke(self, query: str):
+        self.seen_queries.append(query)
+        return list(self.docs)
+
+
+class RecordingChatModel(GenericFakeChatModel):
+    """GenericFakeChatModel that also records the messages of every call."""
+
+    calls: list[list[BaseMessage]] = Field(default_factory=list)
+
+    def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+        self.calls.append(list(messages))
+        return super()._generate(messages, stop=stop, run_manager=run_manager, **kwargs)
+
+
+def replies(*texts: str):
+    return iter([AIMessage(content=t) for t in texts])
+
+
+def make_graph(
+    checkpointer,
+    *,
+    grader_rule=lambda query, doc: True,
+    grader_replies=(),
+    history_turns=None,
+):
+    """generate replies "answer 1", "answer 2", ...; the cheap model
+    (contextualize + transform) replies with `grader_replies` in order."""
+    retriever = FakeRetriever(DOCS)
+    answer_model = RecordingChatModel(messages=replies(*(f"answer {i}" for i in range(1, 10))))
+    graph = build_graph(
+        model=answer_model,
+        grader_model=GenericFakeChatModel(messages=replies(*grader_replies)),
+        retriever=retriever,
+        grader=grader_rule,
+        max_retrieval_retries=2,
+        history_turns=history_turns,
+        checkpointer=checkpointer,
+    )
+    return graph, retriever, answer_model
+
+
+def ask(graph, thread_id: str, question: str) -> dict:
+    return graph.invoke(
+        {"messages": [HumanMessage(content=question)]},
+        config={"configurable": {"thread_id": thread_id}},
+    )
+
+
+def contents(messages: list[BaseMessage]) -> list[str]:
+    return [m.content for m in messages]
+
+
+def test_second_turn_sees_the_first_exchange():
+    graph, _, answer_model = make_graph(
+        InMemorySaver(), grader_replies=["what is a conditional edge used for?"]
+    )
+    ask(graph, "t1", "what is a conditional edge?")
+    final = ask(graph, "t1", "what is it used for?")
+
+    assert contents(final["messages"]) == [
+        "what is a conditional edge?", "answer 1", "what is it used for?", "answer 2",
+    ]
+    second_call = contents(answer_model.calls[1])
+    assert "what is a conditional edge?" in second_call
+    assert "answer 1" in second_call
+
+
+def test_first_turn_makes_no_contextualize_call():
+    # grader_replies is empty: any call to the cheap model would raise.
+    graph, retriever, _ = make_graph(InMemorySaver())
+    final = ask(graph, "t1", "what is a conditional edge?")
+
+    assert final["question"] == "what is a conditional edge?"
+    assert retriever.seen_queries == ["what is a conditional edge?"]
+
+
+def test_follow_up_is_contextualized_before_retrieval():
+    standalone = "how is the agentic RAG retry loop capped?"
+    graph, retriever, answer_model = make_graph(InMemorySaver(), grader_replies=[standalone])
+    ask(graph, "t1", "what is agentic RAG?")
+    final = ask(graph, "t1", "how is it capped?")
+
+    assert retriever.seen_queries == ["what is agentic RAG?", standalone]
+    assert final["question"] == standalone
+    # generate answers the SAME resolved question retrieval searched for.
+    assert f"Question: {standalone}" in answer_model.calls[1][-1].content
+    # The rewrite lives in `question`; the conversation keeps the user's words.
+    assert contents(final["messages"])[-2] == "how is it capped?"
+
+
+def test_retry_state_resets_each_turn():
+    """Turn 1 exhausts the retry budget; turn 2 must start from 0 and
+    search ITS question — not turn 1's last rewrite."""
+    graph, retriever, _ = make_graph(
+        InMemorySaver(),
+        grader_rule=lambda query, doc: "checkpointer" in query,
+        grader_replies=["rewrite 1", "rewrite 2", "what is a checkpointer?"],
+    )
+    first = ask(graph, "t1", "what is the capital of australia?")
+    assert first["retrieval_retries"] == 2
+
+    second = ask(graph, "t1", "what is a checkpointer?")
+
+    assert second["retrieval_retries"] == 0
+    assert second["search_query"] == "what is a checkpointer?"
+    assert retriever.seen_queries[-1] == "what is a checkpointer?"
+
+
+def test_documents_do_not_leak_across_turns():
+    """Turn 1 is answered from documents; turn 2 is unanswerable, so it must
+    end with NO documents (honest refusal) — not turn 1's chunks."""
+    graph, _, _ = make_graph(
+        InMemorySaver(),
+        grader_rule=lambda query, doc: "conditional" in query,
+        grader_replies=["capital of Australia", "rewrite 1", "rewrite 2"],
+    )
+    first = ask(graph, "t1", "what is a conditional edge?")
+    assert first["documents"] == DOCS
+
+    second = ask(graph, "t1", "what is the capital of australia?")
+
+    assert second["documents"] == []
+    assert second["retrieval_retries"] == 2
+
+
+def test_threads_are_isolated():
+    graph, _, answer_model = make_graph(
+        InMemorySaver(), grader_replies=["what is a conditional edge used for?"]
+    )
+    ask(graph, "alice", "what is a conditional edge?")
+    ask(graph, "alice", "what is it used for?")
+    final = ask(graph, "bob", "what is a checkpointer?")
+
+    assert contents(final["messages"]) == ["what is a checkpointer?", "answer 3"]
+    bob_call = answer_model.calls[2]
+    assert [m.type for m in bob_call] == ["system", "human"]  # no alice history
+    assert "what is a checkpointer?" in bob_call[-1].content
+
+
+def test_generate_sees_only_the_last_n_exchanges():
+    graph, _, answer_model = make_graph(
+        InMemorySaver(), history_turns=1, grader_replies=["question 2", "question 3"]
+    )
+    ask(graph, "t1", "question 1")
+    ask(graph, "t1", "question 2")
+    ask(graph, "t1", "question 3")
+
+    third_call = contents(answer_model.calls[2])
+    assert "question 2" in third_call and "answer 2" in third_call
+    assert "question 1" not in third_call and "answer 1" not in third_call
+
+
+def test_conversation_survives_a_restart(tmp_path):
+    db = tmp_path / "checkpoints.db"
+
+    conn = sqlite3.connect(db, check_same_thread=False)
+    graph, _, _ = make_graph(SqliteSaver(conn))
+    ask(graph, "t1", "what is a conditional edge?")
+    conn.close()  # "process exits"
+
+    conn = sqlite3.connect(db, check_same_thread=False)
+    graph, _, answer_model = make_graph(
+        SqliteSaver(conn), grader_replies=["what is a conditional edge used for?"]
+    )
+    config = {"configurable": {"thread_id": "t1"}}
+    restored = graph.get_state(config).values
+    final = ask(graph, "t1", "what is it used for?")
+    conn.close()
+
+    # Documents round-tripped through serialization as real Document objects.
+    assert restored["documents"] == DOCS
+    assert all(isinstance(doc, Document) for doc in restored["documents"])
+    assert contents(final["messages"])[:2] == ["what is a conditional edge?", "answer 1"]
+    assert "answer 1" in contents(answer_model.calls[0])

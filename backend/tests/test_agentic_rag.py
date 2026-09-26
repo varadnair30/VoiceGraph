@@ -94,7 +94,7 @@ def test_happy_path_goes_straight_to_generate():
     graph, retriever, _ = make_graph(rule=lambda query, doc: True)
     final, path = run(graph)
 
-    assert path == ["retrieve", "grade_documents", "generate"]
+    assert path == ["contextualize_question", "retrieve", "grade_documents", "generate"]
     assert final.get("retrieval_retries", 0) == 0
     assert final["search_query"] == QUESTION
     assert retriever.seen_queries == [QUESTION]
@@ -107,6 +107,7 @@ def test_one_loop_rewrites_the_query_and_retrieves_again():
     final, path = run(graph)
 
     assert path == [
+        "contextualize_question",
         "retrieve", "grade_documents", "transform_query",
         "retrieve", "grade_documents", "generate",
     ]

@@ -46,7 +46,10 @@ def main() -> None:
         grader=lambda query, doc: True,  # every chunk relevant -> no retry loop
     )
 
-    print("Invoking graph: START -> retrieve -> grade_documents -> generate -> END ...\n")
+    print(
+        "Invoking graph: START -> contextualize_question -> retrieve -> "
+        "grade_documents -> generate -> END ...\n"
+    )
     result = graph.invoke({"messages": [HumanMessage(content="Hello, VoiceGraph!")]})
 
     print("Final state came back from invoke(). Messages in state:")

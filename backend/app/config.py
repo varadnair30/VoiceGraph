@@ -55,5 +55,12 @@ class Settings(BaseSettings):
         "rewriting), and AI agent design"
     )
 
+    # Memory (Stage 3)
+    # SQLite file for checkpoints (conversation state per thread_id).
+    checkpoint_db: str = "checkpoints.db"
+    # How many earlier exchanges (question + answer) the LLM sees. The full
+    # history stays in the checkpoint; this only windows the PROMPT.
+    history_turns: int = Field(default=3, ge=0)
+
 
 settings = Settings()
