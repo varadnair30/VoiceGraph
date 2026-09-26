@@ -70,9 +70,16 @@ uv run pytest           # offline, mocked — no API key needed
 
 # Stage 1: RAG
 docker compose up -d                        # Qdrant (optional — see note below)
-uv run python backend/scripts/ingest.py     # data/ -> chunk -> embed -> Qdrant
-uv run python backend/scripts/chat.py       # terminal RAG chat with citations
+uv run python backend/scripts/ingest.py     # sync data/ -> Qdrant (only new/changed chunks are embedded)
+uv run python backend/scripts/chat.py       # terminal RAG chat with citations (auto-syncs data/)
+uv run python backend/scripts/ingest.py --reset   # wipe the collection and re-embed from scratch
 ```
+
+> **Incremental sync:** the collection mirrors `data/`. Each chunk's ID is a
+> fingerprint of its content, so re-running embeds only what's new or edited,
+> and chunks of edited/deleted files are removed. `chat.py` re-syncs on
+> startup and before each question whenever `data/` changes — add, edit or
+> delete a file mid-conversation and the next answer reflects it.
 
 > **Qdrant mode** (`QDRANT_MODE` in `.env`):
 > - `auto` (default) — use the Docker server; if it's unreachable, fall back

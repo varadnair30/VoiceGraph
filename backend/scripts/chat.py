@@ -1,10 +1,12 @@
 """Stage 1 — terminal chat over the RAG graph: retrieve -> generate.
 
-Run from the repo root (Qdrant must be up and data ingested):
+Run from the repo root:
 
-    docker compose up -d
-    uv run python backend/scripts/ingest.py
     uv run python backend/scripts/chat.py
+
+data/ is synced automatically — on startup and before each question, if any
+file was added, edited or deleted. Only new/changed chunks are embedded, and
+deleted files stop appearing in answers immediately (no restart needed).
 
 What to observe:
   1. Each question runs START -> retrieve -> generate -> END.
@@ -24,13 +26,20 @@ import sys
 from langchain_core.messages import HumanMessage
 
 from app.graph.build import build_graph
-from app.rag.retriever import QdrantConnectionError
+from app.rag.ingest import AutoSync, EmbeddingModelMismatchError, summarize
+from app.rag.retriever import QdrantConnectionError, get_qdrant_client, get_retriever
 
 
 def main() -> None:
     try:
-        graph = build_graph()
-    except QdrantConnectionError as exc:
+        # One client for both sync (writes) and retrieval (reads) — embedded
+        # mode locks its folder to a single client, and sharing it means
+        # deletions are visible to the next question immediately.
+        client = get_qdrant_client()
+        sync = AutoSync(client)
+        print(f"[sync] {summarize(sync())}")
+        graph = build_graph(retriever=get_retriever(client))
+    except (QdrantConnectionError, EmbeddingModelMismatchError) as exc:
         sys.exit(f"[rag] {exc}")
     print("VoiceGraph — Stage 1: RAG (type 'exit' to quit)")
     while True:
@@ -38,6 +47,9 @@ def main() -> None:
         if question.lower() in {"exit", "quit", ""}:
             break
         try:
+            stats = sync()
+            if stats and (stats["added"] or stats["removed"]):
+                print(f"[sync] data/ changed — {summarize(stats)}")
             result = graph.invoke({"messages": [HumanMessage(content=question)]})
         except Exception as exc:  # noqa: BLE001 — CLI guardrail
             print(f"\n[error] {exc}")

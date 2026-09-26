@@ -11,6 +11,7 @@ Client selection is controlled by settings.qdrant_mode:
     SEPARATE data — ingest and chat must land on the same one.
 """
 
+from langchain_core.embeddings import Embeddings
 from langchain_openai import OpenAIEmbeddings
 from langchain_qdrant import QdrantVectorStore
 from qdrant_client import QdrantClient
@@ -70,16 +71,25 @@ def get_qdrant_client() -> QdrantClient:
     return _local_client()
 
 
-def get_vector_store(client: QdrantClient | None = None) -> QdrantVectorStore:
+def get_vector_store(
+    client: QdrantClient | None = None, embeddings: Embeddings | None = None
+) -> QdrantVectorStore:
     return QdrantVectorStore(
         client=client or get_qdrant_client(),
         collection_name=settings.qdrant_collection,
-        embedding=get_embeddings(),
+        embedding=embeddings or get_embeddings(),
     )
 
 
-def get_retriever():
-    """Vector-store retriever (similarity search, top-k)."""
-    return get_vector_store().as_retriever(
+def get_retriever(
+    client: QdrantClient | None = None, embeddings: Embeddings | None = None
+):
+    """Vector-store retriever (similarity search, top-k).
+
+    Pass the client you sync through (see ingest.AutoSync) so reads and
+    writes share one connection — required in embedded mode, where the
+    storage folder is locked to a single client.
+    """
+    return get_vector_store(client, embeddings).as_retriever(
         search_kwargs={"k": settings.retrieval_k}
     )
