@@ -10,10 +10,10 @@ __pycache__/
 dist/
 build/
 
-# Local checkpoints / data (later stages)
+# Local checkpoints / DB files (later stages)
 *.db
 *.sqlite3
-data/
+.qdrant_local/
 
 # OS / editor
 .DS_Store

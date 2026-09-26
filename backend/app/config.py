@@ -20,11 +20,19 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     generation_model: str = "gpt-4o"       # answers (quality matters)
     grader_model: str = "gpt-4o-mini"      # graders/critics (cost pattern)
+    embedding_model: str = "text-embedding-3-small"
 
     # LangSmith
     langsmith_tracing: bool = False
     langsmith_api_key: str = ""
     langsmith_project: str = "voicegraph"
+
+    # RAG (Stage 1)
+    qdrant_url: str = "http://localhost:6333"
+    qdrant_collection: str = "voicegraph_docs"
+    qdrant_local_path: str = ".qdrant_local"  # embedded-mode fallback
+    data_dir: str = "data"
+    retrieval_k: int = 4
 
 
 settings = Settings()

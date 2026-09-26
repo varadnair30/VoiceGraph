@@ -49,7 +49,7 @@ in LangSmith traces) and **by detection at the infrastructure layer**.
 | Stage | Build | LangGraph concept | Status |
 |---|---|---|---|
 | 0 | Single-node graph, terminal chat | State, nodes, reducers, `compile()`/`invoke()` | ✅ |
-| 1 | Ingestion → Qdrant; `retrieve → generate` with citations | Multi-node composition | ⬜ |
+| 1 | Ingestion → Qdrant; `retrieve → generate` with citations | Multi-node composition | ✅ |
 | 2 | `grade_documents` + `transform_query` loop (capped) | **Conditional edges + cycles** | ⬜ |
 | 3 | SqliteSaver + `thread_id`; `reflect` node | Checkpointers, threads, reflection | ⬜ |
 | 4 | `interrupt()` human gate → Tavily web search | Durable human-in-the-loop | ⬜ |
@@ -67,8 +67,17 @@ already pinned via `.python-version` — your system Python is never touched).
 uv sync                 # creates .venv with Python 3.12 + locked deps
 copy .env.example .env  # then fill in OPENAI_API_KEY (and LangSmith keys)
 uv run pytest           # offline, mocked — no API key needed
-uv run python backend/scripts/chat.py   # Stage 0 terminal chat
+
+# Stage 1: RAG
+docker compose up -d                        # Qdrant (optional — see note below)
+uv run python backend/scripts/ingest.py     # data/ -> chunk -> embed -> Qdrant
+uv run python backend/scripts/chat.py       # terminal RAG chat with citations
 ```
+
+> **Qdrant fallback:** if the Qdrant server is unreachable, the app
+> automatically uses Qdrant's *embedded local mode* (data persisted in
+> `.qdrant_local/`, zero Docker required) — handy for dev. The Docker
+> server is the intended target from Stage 8 onward.
 
 ## Repo layout
 

@@ -10,6 +10,11 @@ dependencies = [
     "langchain-openai>=0.2.8",
     "pydantic-settings>=2.5",
     "python-dotenv>=1.0",
+    "langchain-qdrant>=1.1.0",
+    "qdrant-client>=1.19.1",
+    "langchain-text-splitters>=1.1.2",
+    "langchain-community>=0.4.2",
+    "pypdf>=6.19.0",
 ]
 
 [dependency-groups]
