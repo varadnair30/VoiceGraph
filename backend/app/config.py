@@ -8,6 +8,7 @@ to langchain-core at import time.
 
 from typing import Literal
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -40,6 +41,19 @@ class Settings(BaseSettings):
     qdrant_local_path: str = ".qdrant_local"  # embedded-mode fallback
     data_dir: str = "data"
     retrieval_k: int = 4
+
+    # Agentic RAG (Stage 2)
+    # How many times transform_query may rewrite the search before the graph
+    # gives up and answers honestly. LLMs grade; COUNTERS terminate — the
+    # loop is bounded by this number, never by the model's judgment.
+    max_retrieval_retries: int = Field(default=2, ge=0)
+    # What data/ is about. transform_query rewrites vague questions INTO this
+    # domain — update it when your documents change.
+    corpus_description: str = (
+        "LangGraph concepts (state, nodes, edges, conditional edges, cycles, "
+        "checkpointers, interrupts), agentic RAG (retrieval, grading, query "
+        "rewriting), and AI agent design"
+    )
 
 
 settings = Settings()

@@ -1,7 +1,10 @@
 """Stage 1 tests — retrieve -> generate as a graph, fully offline.
 
-Both collaborators are injected fakes: the retriever returns canned
+All collaborators are injected fakes: the retriever returns canned
 Documents, the model is a GenericFakeChatModel. No OpenAI, no Qdrant.
+Since Stage 2 the graph also grades documents; here the grader passes
+everything, so these tests still exercise the straight retrieve -> generate
+path (the loop itself is covered in test_agentic_rag.py).
 """
 
 from langchain_core.documents import Document
@@ -37,7 +40,13 @@ class FakeRetriever:
 def make_graph(reply: str = "A conditional edge branches on state [1]."):
     fake_model = GenericFakeChatModel(messages=iter([AIMessage(content=reply)]))
     retriever = FakeRetriever(CANNED_DOCS)
-    return build_graph(model=fake_model, retriever=retriever), retriever
+    graph = build_graph(
+        model=fake_model,
+        grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
+        retriever=retriever,
+        grader=lambda query, doc: True,
+    )
+    return graph, retriever
 
 
 def test_retrieve_then_generate_returns_cited_answer():

@@ -1,13 +1,13 @@
-"""Offline demo: run the REAL graph with a fake LLM and retriever (no API key, no Qdrant).
+"""Offline demo: run the REAL graph with fake LLMs, retriever and grader (no API key, no Qdrant).
 
 Run from the repo root:
 
     uv run python backend/scripts/hello_offline.py
 
 The graph, state schema, reducer, and invoke() path are 100% real — only the
-model (GenericFakeChatModel) and retriever (FakeRetriever) are swapped. This
-is the same dependency-injection trick the tests use, and it's how you'll keep
-iterating when you don't want to burn API credits.
+models (GenericFakeChatModel), retriever (FakeRetriever) and grader are
+swapped. This is the same dependency-injection trick the tests use, and it's
+how you'll keep iterating when you don't want to burn API credits.
 """
 
 from langchain_core.documents import Document
@@ -39,9 +39,14 @@ def main() -> None:
             ]
         )
     )
-    graph = build_graph(model=fake_model, retriever=FakeRetriever())
+    graph = build_graph(
+        model=fake_model,
+        grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
+        retriever=FakeRetriever(),
+        grader=lambda query, doc: True,  # every chunk relevant -> no retry loop
+    )
 
-    print("Invoking graph: START -> retrieve -> generate -> END ...\n")
+    print("Invoking graph: START -> retrieve -> grade_documents -> generate -> END ...\n")
     result = graph.invoke({"messages": [HumanMessage(content="Hello, VoiceGraph!")]})
 
     print("Final state came back from invoke(). Messages in state:")

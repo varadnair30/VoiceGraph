@@ -166,7 +166,12 @@ def test_file_deleted_during_chat_disappears_from_answers(data_dir, client, embe
     model = GenericFakeChatModel(
         messages=iter([AIMessage(content="answer [1]"), AIMessage(content="answer [1]")])
     )
-    graph = build_graph(model=model, retriever=get_retriever(client, embeddings))
+    graph = build_graph(
+        model=model,
+        grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
+        retriever=get_retriever(client, embeddings),
+        grader=lambda query, doc: True,
+    )
 
     def sources_for(question: str) -> set[str]:
         sync()

@@ -1,8 +1,10 @@
-"""Stage 1 node: retrieve — pull top-k chunks for the latest user question.
+"""Stage 1 node: retrieve — pull top-k chunks for the current search query.
 
-The query is the most recent human message in state. Retrieved Documents
-land in state["documents"] for downstream nodes (generate now; the
-grade_documents critic in Stage 2).
+Stage 2: the query is `state["search_query"]` when set (a rewrite from
+`transform_query`), else the most recent human message. The resolved query
+is written back into state, so the trace shows exactly what was searched on
+every pass of the loop. Retrieved Documents land in state["documents"] for
+`grade_documents` to filter.
 """
 
 from app.graph.state import AgentState
@@ -10,8 +12,8 @@ from app.graph.state import AgentState
 
 def make_retrieve_node(retriever):
     def retrieve(state: AgentState) -> dict:
-        question = state["messages"][-1].content
-        documents = retriever.invoke(question)
-        return {"documents": documents}
+        query = state.get("search_query") or state["messages"][-1].content
+        documents = retriever.invoke(query)
+        return {"documents": documents, "search_query": query}
 
     return retrieve
