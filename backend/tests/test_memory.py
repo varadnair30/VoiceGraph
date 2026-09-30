@@ -57,7 +57,7 @@ def replies(*texts: str):
 def make_graph(
     checkpointer,
     *,
-    grader_rule=lambda query, doc: True,
+    grader_rule=lambda question, query, doc: True,
     grader_replies=(),
     history_turns=None,
 ):
@@ -131,7 +131,7 @@ def test_retry_state_resets_each_turn():
     search ITS question — not turn 1's last rewrite."""
     graph, retriever, _ = make_graph(
         InMemorySaver(),
-        grader_rule=lambda query, doc: "checkpointer" in query,
+        grader_rule=lambda question, query, doc: "checkpointer" in query,
         grader_replies=["rewrite 1", "rewrite 2", "what is a checkpointer?"],
     )
     first = ask(graph, "t1", "what is the capital of australia?")
@@ -149,7 +149,7 @@ def test_documents_do_not_leak_across_turns():
     end with NO documents (honest refusal) — not turn 1's chunks."""
     graph, _, _ = make_graph(
         InMemorySaver(),
-        grader_rule=lambda query, doc: "conditional" in query,
+        grader_rule=lambda question, query, doc: "conditional" in query,
         grader_replies=["capital of Australia", "rewrite 1", "rewrite 2"],
     )
     first = ask(graph, "t1", "what is a conditional edge?")

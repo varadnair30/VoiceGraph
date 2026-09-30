@@ -170,7 +170,7 @@ def test_file_deleted_during_chat_disappears_from_answers(data_dir, client, embe
         model=model,
         grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
         retriever=get_retriever(client, embeddings),
-        grader=lambda query, doc: True,
+        grader=lambda question, query, doc: True,
     )
 
     def sources_for(question: str) -> set[str]:

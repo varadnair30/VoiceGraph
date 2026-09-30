@@ -43,7 +43,7 @@ def main() -> None:
         model=fake_model,
         grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
         retriever=FakeRetriever(),
-        grader=lambda query, doc: True,  # every chunk relevant -> no retry loop
+        grader=lambda question, query, doc: True,  # every chunk relevant -> no retry loop
     )
 
     print(
