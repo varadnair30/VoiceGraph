@@ -19,6 +19,11 @@ Stage 3: `question` — this turn's question made STANDALONE by
          field persists per thread_id. `contextualize_question` therefore
          re-initializes question / search_query / retrieval_retries at the
          start of every turn — the graph enforces that, not the caller.
+         `clarification` — the question to ask back when this turn's
+         question has no identifiable subject ("what is it used for?" as
+         an opener); empty when the question is clear. Written every turn
+         by `contextualize_question`; the router sends a non-empty one to
+         `clarify` instead of retrieval. No reducer (replace).
 
 This file grows ONE field at a time as stages land, so its git history
 tells the story of how the graph evolved.
@@ -47,3 +52,4 @@ class AgentState(TypedDict):
     search_query: NotRequired[str]
     retrieval_retries: NotRequired[int]
     question: NotRequired[str]
+    clarification: NotRequired[str]

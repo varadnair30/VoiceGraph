@@ -51,7 +51,7 @@ in LangSmith traces) and **by detection at the infrastructure layer**.
 | 0 | Single-node graph, terminal chat | State, nodes, reducers, `compile()`/`invoke()` | ✅ |
 | 1 | Ingestion → Qdrant; `retrieve → generate` with citations | Multi-node composition | ✅ |
 | 2 | `grade_documents` + `transform_query` loop (capped) | **Conditional edges + cycles** | ✅ |
-| 3a | SqliteSaver + `thread_id`; `contextualize_question` for follow-ups | Checkpointers, threads, per-turn state | ✅ |
+| 3a | SqliteSaver + `thread_id`; `contextualize_question` for follow-ups + clarify gate (asks back on vague questions) | Checkpointers, threads, per-turn state | ✅ |
 | 3b | `reflect` node (answer critic, capped regeneration) | Reflection — the second cycle | ⬜ |
 | 4 | `interrupt()` human gate → Tavily web search | Durable human-in-the-loop | ⬜ |
 | 5 | FastAPI `/chat` + `astream_events` → SSE | Streaming, async invocation | ⬜ |

@@ -18,6 +18,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.config import settings
 from app.graph.build import build_graph
+from app.graph.nodes.contextualize_question import Contextualized
 from app.graph.nodes.grade_documents import grading_messages
 
 QUESTION = "that thing where the graph decides where to go next"
@@ -72,6 +73,9 @@ def make_graph(rule, max_retrieval_retries=None):
         ),
         retriever=retriever,
         grader=grader,
+        # These tests exercise the retrieval loop, so every question is "clear"
+        # (QUESTION contains "that", which trips the vagueness pre-filter).
+        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
         max_retrieval_retries=max_retrieval_retries,
     )
     return graph, retriever, grader

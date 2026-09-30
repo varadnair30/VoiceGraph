@@ -12,6 +12,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.graph.build import build_graph
+from app.graph.nodes.contextualize_question import Contextualized
 
 CANNED_DOCS = [
     Document(
@@ -45,6 +46,7 @@ def make_graph(reply: str = "A conditional edge branches on state [1]."):
         grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
         retriever=retriever,
         grader=lambda question, query, doc: True,
+        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
     )
     return graph, retriever
 

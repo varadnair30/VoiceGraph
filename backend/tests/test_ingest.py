@@ -12,6 +12,7 @@ from qdrant_client import QdrantClient
 
 from app.config import settings
 from app.graph.build import build_graph
+from app.graph.nodes.contextualize_question import Contextualized
 from app.rag.ingest import AutoSync, EmbeddingModelMismatchError, ingest
 from app.rag.retriever import get_retriever
 
@@ -171,6 +172,7 @@ def test_file_deleted_during_chat_disappears_from_answers(data_dir, client, embe
         grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
         retriever=get_retriever(client, embeddings),
         grader=lambda question, query, doc: True,
+        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
     )
 
     def sources_for(question: str) -> set[str]:

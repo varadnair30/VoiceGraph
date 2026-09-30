@@ -17,6 +17,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import Field
 
 from app.graph.build import build_graph
+from app.graph.nodes.contextualize_question import Contextualized
 
 DOCS = [
     Document(
@@ -54,22 +55,40 @@ def replies(*texts: str):
     return iter([AIMessage(content=t) for t in texts])
 
 
+class StubContextualizer:
+    """Returns queued standalone questions (contextualize runs once per turn,
+    sequentially, so a queue is deterministic) and records every call. An
+    unexpected call fails the test."""
+
+    def __init__(self, standalones=()):
+        self.standalones = list(standalones)
+        self.calls: list[tuple[str, list[str]]] = []
+
+    def __call__(self, question, history):
+        self.calls.append((question, [m.content for m in history]))
+        assert self.standalones, f"unexpected contextualize call for {question!r}"
+        return Contextualized(is_clear=True, question=self.standalones.pop(0))
+
+
 def make_graph(
     checkpointer,
     *,
     grader_rule=lambda question, query, doc: True,
-    grader_replies=(),
+    standalones=(),
+    rewrites=(),
+    contextualizer=None,
     history_turns=None,
 ):
-    """generate replies "answer 1", "answer 2", ...; the cheap model
-    (contextualize + transform) replies with `grader_replies` in order."""
+    """generate replies "answer 1", "answer 2", ...; contextualize returns
+    `standalones` in order; transform_query returns `rewrites` in order."""
     retriever = FakeRetriever(DOCS)
     answer_model = RecordingChatModel(messages=replies(*(f"answer {i}" for i in range(1, 10))))
     graph = build_graph(
         model=answer_model,
-        grader_model=GenericFakeChatModel(messages=replies(*grader_replies)),
+        grader_model=GenericFakeChatModel(messages=replies(*rewrites)),
         retriever=retriever,
         grader=grader_rule,
+        contextualizer=contextualizer or StubContextualizer(standalones),
         max_retrieval_retries=2,
         history_turns=history_turns,
         checkpointer=checkpointer,
@@ -90,7 +109,7 @@ def contents(messages: list[BaseMessage]) -> list[str]:
 
 def test_second_turn_sees_the_first_exchange():
     graph, _, answer_model = make_graph(
-        InMemorySaver(), grader_replies=["what is a conditional edge used for?"]
+        InMemorySaver(), standalones=["what is a conditional edge used for?"]
     )
     ask(graph, "t1", "what is a conditional edge?")
     final = ask(graph, "t1", "what is it used for?")
@@ -104,17 +123,18 @@ def test_second_turn_sees_the_first_exchange():
 
 
 def test_first_turn_makes_no_contextualize_call():
-    # grader_replies is empty: any call to the cheap model would raise.
-    graph, retriever, _ = make_graph(InMemorySaver())
+    contextualizer = StubContextualizer()
+    graph, retriever, _ = make_graph(InMemorySaver(), contextualizer=contextualizer)
     final = ask(graph, "t1", "what is a conditional edge?")
 
+    assert contextualizer.calls == []
     assert final["question"] == "what is a conditional edge?"
     assert retriever.seen_queries == ["what is a conditional edge?"]
 
 
 def test_follow_up_is_contextualized_before_retrieval():
     standalone = "how is the agentic RAG retry loop capped?"
-    graph, retriever, answer_model = make_graph(InMemorySaver(), grader_replies=[standalone])
+    graph, retriever, answer_model = make_graph(InMemorySaver(), standalones=[standalone])
     ask(graph, "t1", "what is agentic RAG?")
     final = ask(graph, "t1", "how is it capped?")
 
@@ -132,7 +152,8 @@ def test_retry_state_resets_each_turn():
     graph, retriever, _ = make_graph(
         InMemorySaver(),
         grader_rule=lambda question, query, doc: "checkpointer" in query,
-        grader_replies=["rewrite 1", "rewrite 2", "what is a checkpointer?"],
+        rewrites=["rewrite 1", "rewrite 2"],
+        standalones=["what is a checkpointer?"],
     )
     first = ask(graph, "t1", "what is the capital of australia?")
     assert first["retrieval_retries"] == 2
@@ -150,7 +171,8 @@ def test_documents_do_not_leak_across_turns():
     graph, _, _ = make_graph(
         InMemorySaver(),
         grader_rule=lambda question, query, doc: "conditional" in query,
-        grader_replies=["capital of Australia", "rewrite 1", "rewrite 2"],
+        standalones=["capital of Australia"],
+        rewrites=["rewrite 1", "rewrite 2"],
     )
     first = ask(graph, "t1", "what is a conditional edge?")
     assert first["documents"] == DOCS
@@ -163,7 +185,7 @@ def test_documents_do_not_leak_across_turns():
 
 def test_threads_are_isolated():
     graph, _, answer_model = make_graph(
-        InMemorySaver(), grader_replies=["what is a conditional edge used for?"]
+        InMemorySaver(), standalones=["what is a conditional edge used for?"]
     )
     ask(graph, "alice", "what is a conditional edge?")
     ask(graph, "alice", "what is it used for?")
@@ -177,7 +199,7 @@ def test_threads_are_isolated():
 
 def test_generate_sees_only_the_last_n_exchanges():
     graph, _, answer_model = make_graph(
-        InMemorySaver(), history_turns=1, grader_replies=["question 2", "question 3"]
+        InMemorySaver(), history_turns=1, standalones=["question 2", "question 3"]
     )
     ask(graph, "t1", "question 1")
     ask(graph, "t1", "question 2")
@@ -198,7 +220,7 @@ def test_conversation_survives_a_restart(tmp_path):
 
     conn = sqlite3.connect(db, check_same_thread=False)
     graph, _, answer_model = make_graph(
-        SqliteSaver(conn), grader_replies=["what is a conditional edge used for?"]
+        SqliteSaver(conn), standalones=["what is a conditional edge used for?"]
     )
     config = {"configurable": {"thread_id": "t1"}}
     restored = graph.get_state(config).values

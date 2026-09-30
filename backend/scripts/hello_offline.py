@@ -15,6 +15,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.graph.build import build_graph
+from app.graph.nodes.contextualize_question import Contextualized
 
 
 class FakeRetriever:
@@ -44,6 +45,7 @@ def main() -> None:
         grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
         retriever=FakeRetriever(),
         grader=lambda question, query, doc: True,  # every chunk relevant -> no retry loop
+        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
     )
 
     print(

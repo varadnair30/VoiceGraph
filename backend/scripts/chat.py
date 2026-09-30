@@ -18,15 +18,17 @@ deleted files stop appearing in answers immediately (no restart needed).
 Each node prints a line as it runs (graph.stream), so you can watch the loop.
 
 What to observe:
-  1. First question: contextualize_question passes it through (no LLM call
-     on a thread's first turn) -> retrieve -> grade_documents -> generate.
+  1. A clear first question: contextualize_question passes it through (no
+     LLM call) -> retrieve -> grade_documents -> generate.
   2. A follow-up ("how does it avoid infinite loops?"): contextualize
      rewrites it into a standalone question BEFORE retrieval.
   3. Quit, relaunch with --last: follow-ups still resolve — the history
      came back from SQLite.
-  4. /new, then the same follow-up: nothing to refer to any more.
-  5. Stage 2 is unchanged: vague -> rewrite cycle; off-topic -> capped,
-     honest refusal. All of it visible in the LangSmith trace too.
+  4. /new, then "what is it used for?": nothing for "it" to refer to, so the
+     graph ASKS BACK instead of searching. Reply ("the checkpointer") and
+     the next turn resolves the original question.
+  5. Stage 2 is unchanged: vague wording -> rewrite cycle; off-topic ->
+     capped, honest refusal. All of it visible in the LangSmith trace too.
 """
 
 from dotenv import load_dotenv
@@ -105,7 +107,9 @@ def run_turn(graph, question: str, config: dict) -> dict:
             continue
         for node, update in chunk.items():
             if node == "contextualize_question":
-                if update["question"] != question:
+                if update["clarification"]:
+                    print("  [contextualize]   unclear — asking back instead of searching")
+                elif update["question"] != question:
                     print(f'  [contextualize]   follow-up -> "{update["question"]}"')
             elif node == "retrieve":
                 retrieved = len(update["documents"])
@@ -142,7 +146,7 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
         print("[memory] no saved conversations yet — starting a new one")
     thread_id = thread_id or new_thread_id()
 
-    print("VoiceGraph — Stage 3a: agentic RAG with memory ('/new' = fresh conversation, 'exit' to quit)")
+    print("VoiceGraph — Stage 3a: agentic RAG with memory + clarify gate ('/new' = fresh conversation, 'exit' to quit)")
     announce(graph, thread_id)
     while True:
         try:
@@ -166,6 +170,9 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
                 print(hint)
             continue
         print(f"\nGraph: {result['messages'][-1].content}")
+        if result["clarification"]:
+            print("  (asked for clarification — nothing searched)")
+            continue
         details = [f"retries: {result['retrieval_retries']}"]
         if result["search_query"] != question:
             details.append(f'searched: "{result["search_query"]}"')
