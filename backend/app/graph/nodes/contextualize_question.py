@@ -22,7 +22,9 @@ Entry node of every turn. Three jobs, all "prepare this turn":
 
 3. PER-TURN RESET. With a checkpointer, state outlives a single invoke.
    Without a reset, `search_query` would still hold LAST turn's rewrite
-   and `retrieval_retries` would start with the budget already spent.
+   and `retrieval_retries` would start with the budget already spent. The
+   same goes for Stage 3b's `generation_retries` and `answer_critique` — a
+   leftover critique would make generate "correct" an answer from last turn.
    `documents` needs NO reset here: retrieve runs on every answering turn
    and REPLACES it (the clarify node clears it on the other path).
 
@@ -133,6 +135,8 @@ def make_contextualize_question_node(contextualizer: Contextualizer, history_tur
             "search_query": question,
             "retrieval_retries": 0,
             "clarification": clarification,
+            "answer_critique": "",
+            "generation_retries": 0,
         }
 
     return contextualize_question

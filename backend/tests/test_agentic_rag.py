@@ -18,6 +18,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 
 from app.config import settings
 from app.graph.build import build_graph
+from app.graph.nodes.reflect import Reflection
 from app.graph.nodes.contextualize_question import Contextualized
 from app.graph.nodes.grade_documents import grading_messages
 
@@ -76,6 +77,7 @@ def make_graph(rule, max_retrieval_retries=None):
         # These tests exercise the retrieval loop, so every question is "clear"
         # (QUESTION contains "that", which trips the vagueness pre-filter).
         contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
+        critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
         max_retrieval_retries=max_retrieval_retries,
     )
     return graph, retriever, grader
@@ -99,7 +101,7 @@ def test_happy_path_goes_straight_to_generate():
     graph, retriever, _ = make_graph(rule=lambda question, query, doc: True)
     final, path = run(graph)
 
-    assert path == ["contextualize_question", "retrieve", "grade_documents", "generate"]
+    assert path == ["contextualize_question", "retrieve", "grade_documents", "generate", "reflect"]
     assert final.get("retrieval_retries", 0) == 0
     assert final["search_query"] == QUESTION
     assert retriever.seen_queries == [QUESTION]
@@ -114,7 +116,7 @@ def test_one_loop_rewrites_the_query_and_retrieves_again():
     assert path == [
         "contextualize_question",
         "retrieve", "grade_documents", "transform_query",
-        "retrieve", "grade_documents", "generate",
+        "retrieve", "grade_documents", "generate", "reflect",
     ]
     assert final["search_query"] == "rewrite 1"
     assert final["retrieval_retries"] == 1

@@ -1,13 +1,18 @@
-"""Graph wiring — Stage 3a: agentic RAG with conversation memory.
+"""Graph wiring — Stage 3b: agentic RAG with memory and answer reflection.
 
     START ──► contextualize_question ─┬─(unclear)─► clarify ──► END
                                       │
-                                      └─(clear)──► retrieve ──► grade_documents ─┬─(relevant chunks)─────────────► generate ──► END
+                                      └─(clear)──► retrieve ──► grade_documents ─┬─(relevant chunks)─────────────► generate
                                                       ▲                          ├─(none relevant, cap hit)──────► generate
                                                       │                          └─(none relevant, retries left)─► transform_query
                                                       │                                                                  │
                                                       └──────────────────────────────────────────────────────────────────┘
-                                                                               (the CYCLE)
+                                                                               (CYCLE 1: retrieval)
+
+    generate ─┬─(no documents: honest refusal)──► END
+              └─(documents)──► reflect ─┬─(grounded, or regeneration cap hit)──► END
+                    ▲                   │
+                    └───────────────────┘  (not grounded, retries left)  (CYCLE 2: generation)
 
 Stage 1 was a straight line; Stage 2 added the two things a chain can't do:
   - a CONDITIONAL EDGE: after grading, a plain function reads state and
@@ -27,20 +32,29 @@ subject ("what is it used for?" as an opener) routes to `clarify`, which
 asks the user what they mean and ENDs the turn — no retrieval, so no chunk
 gets to supply its own answer to "what is it?".
 
-Termination: LLMs grade, COUNTERS terminate. The router compares
-`retrieval_retries` (reset per turn by contextualize_question, incremented
-only by transform_query) to the cap, so the loop ends after at most N
-rewrites whatever the grader says. When the cap is hit, `documents` is
-empty and generate gives its honest "not enough information" answer.
+Stage 3b adds REFLECTION, a second, smaller cycle (Self-RAG): `reflect`
+checks the answer against the chunks; an ungrounded answer goes back to
+`generate` WITH the critique, which rewrites it. Refusals skip reflect.
+
+Termination: LLMs judge, COUNTERS terminate — in both cycles. Each counter
+is reset per turn by contextualize_question and incremented only by the node
+that performs the retry (transform_query: rewrites; generate: regenerations),
+and a router compares it to its cap. Whatever the grader or critic says,
+each cycle runs at most N extra times. When the retrieval cap is hit,
+`documents` is empty and generate gives its honest "not enough information"
+answer; when the generation cap is hit, the last answer stands and
+`answer_critique` still records what the critic objected to.
 
 Multi-LLM cost pattern: `model` (settings.generation_model) writes answers;
-`grader_model` (settings.grader_model, cheaper) contextualizes, grades and
-rewrites.
+`grader_model` (settings.grader_model, cheaper) contextualizes, grades,
+rewrites and critiques.
 
 All collaborators are injectable so tests stay fully offline:
   - `grader` overrides the LLM grader: (question, search_query, document) -> bool.
   - `contextualizer` overrides the LLM contextualizer: (question, history) -> Contextualized.
-  - `max_retrieval_retries` / `history_turns` override their settings.
+  - `critic` overrides the LLM critic: (question, documents, answer) -> Reflection.
+  - `max_retrieval_retries` / `max_generation_retries` / `history_turns`
+    override their settings.
   - `checkpointer` enables memory (SqliteSaver in chat.py, InMemorySaver in tests).
 """
 
@@ -60,6 +74,7 @@ from app.graph.nodes.contextualize_question import (
 )
 from app.graph.nodes.generate import make_generate_node
 from app.graph.nodes.grade_documents import Grader, make_grade_documents_node, make_llm_grader
+from app.graph.nodes.reflect import Critic, make_llm_critic, make_reflect_node
 from app.graph.nodes.retrieve import make_retrieve_node
 from app.graph.nodes.transform_query import make_transform_query_node
 from app.graph.state import AgentState
@@ -81,13 +96,32 @@ def make_route_after_grading(max_retries: int):
     return route_after_grading
 
 
+def route_after_generate(state: AgentState) -> Literal["reflect", "__end__"]:
+    # Never critique a refusal: with no documents there is nothing to be
+    # grounded in, and pressure to "fix" it could only produce improvisation.
+    return "reflect" if state["documents"] else END
+
+
+def make_route_after_reflect(max_retries: int):
+    def route_after_reflect(state: AgentState) -> Literal["generate", "__end__"]:
+        if not state["answer_critique"]:
+            return END  # grounded
+        if state["generation_retries"] < max_retries:
+            return "generate"  # regenerate with the critique
+        return END  # cap hit: the last answer stands
+
+    return route_after_reflect
+
+
 def build_graph(
     model: BaseChatModel | None = None,
     grader_model: BaseChatModel | None = None,
     retriever=None,
     grader: Grader | None = None,
     contextualizer: Contextualizer | None = None,
+    critic: Critic | None = None,
     max_retrieval_retries: int | None = None,
+    max_generation_retries: int | None = None,
     history_turns: int | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
 ):
@@ -95,9 +129,12 @@ def build_graph(
     grader_model = grader_model or ChatOpenAI(model=settings.grader_model, temperature=0)
     grader = grader or make_llm_grader(grader_model)
     contextualizer = contextualizer or make_llm_contextualizer(grader_model)
+    critic = critic or make_llm_critic(grader_model)
     retriever = retriever or get_retriever()
     if max_retrieval_retries is None:
         max_retrieval_retries = settings.max_retrieval_retries
+    if max_generation_retries is None:
+        max_generation_retries = settings.max_generation_retries
     if history_turns is None:
         history_turns = settings.history_turns
 
@@ -114,6 +151,7 @@ def build_graph(
         make_transform_query_node(grader_model, settings.corpus_description),
     )
     builder.add_node("generate", make_generate_node(model, history_turns))
+    builder.add_node("reflect", make_reflect_node(critic))
 
     builder.add_edge(START, "contextualize_question")
     builder.add_conditional_edges("contextualize_question", route_after_contextualize)
@@ -122,7 +160,10 @@ def build_graph(
     builder.add_conditional_edges(
         "grade_documents", make_route_after_grading(max_retrieval_retries)
     )
-    builder.add_edge("transform_query", "retrieve")  # the cycle
-    builder.add_edge("generate", END)
+    builder.add_edge("transform_query", "retrieve")  # cycle 1
+    builder.add_conditional_edges("generate", route_after_generate)
+    builder.add_conditional_edges(
+        "reflect", make_route_after_reflect(max_generation_retries)  # cycle 2
+    )
 
     return builder.compile(checkpointer=checkpointer)

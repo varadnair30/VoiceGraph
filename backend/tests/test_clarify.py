@@ -12,6 +12,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 
 from app.graph.build import build_graph
+from app.graph.nodes.reflect import Reflection
 from app.graph.nodes.contextualize_question import Contextualized, might_be_vague
 
 DOCS = [
@@ -63,6 +64,7 @@ def make_graph(contextualizer, checkpointer=None):
         retriever=retriever,
         grader=lambda question, query, doc: True,
         contextualizer=contextualizer,
+        critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
         checkpointer=checkpointer,
     )
     return graph, retriever
@@ -111,7 +113,7 @@ def test_heuristic_false_positive_is_checked_and_passes_through():
     final, path = run(graph, question)
 
     assert len(contextualizer.calls) == 1
-    assert path[-1] == "generate"
+    assert path[-2:] == ["generate", "reflect"]
     assert retriever.seen_queries == [question]
 
 
@@ -140,7 +142,7 @@ def test_reply_to_a_clarification_resolves_the_original_question():
     assert question == "the checkpointer"
     assert history == ["what is it used for?", ASK_BACK]
     assert retriever.seen_queries == ["what is the checkpointer used for?"]
-    assert path[-1] == "generate"
+    assert path[-2:] == ["generate", "reflect"]
 
 
 def test_clarify_turn_does_not_report_the_previous_turns_documents():

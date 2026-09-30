@@ -62,5 +62,12 @@ class Settings(BaseSettings):
     # history stays in the checkpoint; this only windows the PROMPT.
     history_turns: int = Field(default=3, ge=0)
 
+    # Reflection (Stage 3b)
+    # How many times generate may REWRITE an answer the critic found
+    # ungrounded. Default 1: groundedness failures rarely fix themselves on
+    # a third attempt, and every regeneration is a gpt-4o call against the
+    # voice latency budget. Counters terminate, as in Stage 2.
+    max_generation_retries: int = Field(default=1, ge=0)
+
 
 settings = Settings()

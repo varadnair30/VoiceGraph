@@ -19,6 +19,17 @@ def recent_history(messages: list[BaseMessage], turns: int) -> list[BaseMessage]
     return list(messages[human_positions[-turns]:])
 
 
+def split_current_turn(messages: list[BaseMessage]) -> tuple[list[BaseMessage], list[BaseMessage]]:
+    """(earlier conversation, this turn) — this turn starts at the LAST human
+    message. Mid-turn the tail can hold more than the question (e.g. a draft
+    answer that reflect sent back), so "everything but the last message" is
+    not the same thing as "earlier conversation"."""
+    for i in range(len(messages) - 1, -1, -1):
+        if messages[i].type == "human":
+            return list(messages[:i]), list(messages[i:])
+    return [], list(messages)
+
+
 def format_transcript(messages: list[BaseMessage]) -> str:
     """Plain-text transcript, for prompts that ask a model to REASON ABOUT
     the conversation rather than continue it."""

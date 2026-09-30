@@ -17,6 +17,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from pydantic import Field
 
 from app.graph.build import build_graph
+from app.graph.nodes.reflect import Reflection
 from app.graph.nodes.contextualize_question import Contextualized
 
 DOCS = [
@@ -89,6 +90,7 @@ def make_graph(
         retriever=retriever,
         grader=grader_rule,
         contextualizer=contextualizer or StubContextualizer(standalones),
+        critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
         max_retrieval_retries=2,
         history_turns=history_turns,
         checkpointer=checkpointer,

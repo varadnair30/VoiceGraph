@@ -14,12 +14,22 @@ contextualize_question — not the raw follow-up. Live run: given "what is
 it used for?" + history, the model re-resolved "it" differently from
 contextualize, so retrieval searched one topic and the answer covered
 another. One resolution, used by both retrieval and generation.
+
+Stage 3b: when `reflect` rejected the previous answer, `answer_critique` is
+set and this node REGENERATES: the prompt carries the rejected answer plus
+the critique, and asks for a corrected version (a bare retry at
+temperature=0 would just reproduce the same answer). Two details:
+  - It increments `generation_retries` — the node doing the retry counts it.
+  - The new answer REUSES the rejected message's id. add_messages updates
+    by id, so the rejected draft is replaced in place: the permanent
+    conversation history keeps only the answer the user actually got.
 """
 
+from langchain_core.documents import Document
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.graph.history import recent_history
+from app.graph.history import recent_history, split_current_turn
 from app.graph.state import AgentState
 
 SYSTEM_PROMPT = (
@@ -33,21 +43,38 @@ SYSTEM_PROMPT = (
     "be read aloud."
 )
 
+CORRECTION_INSTRUCTION = (
+    "A reviewer checked your previous answer against the context chunks and "
+    "found problems. Write a corrected answer: fix or remove every claim the "
+    "reviewer flagged, keep only claims the chunks support, and make each "
+    "citation point to the chunk that actually says it. If the chunks don't "
+    "support an answer, say you don't have enough information."
+)
 
-def _format_context(state: AgentState) -> str:
+
+def format_context(documents: list[Document]) -> str:
+    """Numbered chunks — shared with `reflect`, so the critic checks the
+    same [n] numbering the answer cited."""
     return "\n\n".join(
         f"[{i}] (source: {doc.metadata.get('source', 'unknown')})\n{doc.page_content}"
-        for i, doc in enumerate(state["documents"], start=1)
+        for i, doc in enumerate(documents, start=1)
     )
 
 
 def make_generate_node(model: BaseChatModel, history_turns: int = 0):
     def generate(state: AgentState) -> dict:
-        earlier = state["messages"][:-1]  # history before this turn's question
+        earlier, this_turn = split_current_turn(state["messages"])
         prompt = (
-            f"Context chunks:\n{_format_context(state)}\n\n"
+            f"Context chunks:\n{format_context(state['documents'])}\n\n"
             f"Question: {state['question']}"
         )
+        critique = state.get("answer_critique", "")
+        rejected = this_turn[-1] if critique else None
+        if rejected is not None:
+            prompt += (
+                f"\n\nYour previous answer:\n{rejected.content}\n\n"
+                f"Reviewer's critique:\n{critique}\n\n{CORRECTION_INSTRUCTION}"
+            )
         response = model.invoke(
             [
                 SystemMessage(content=SYSTEM_PROMPT),
@@ -55,6 +82,11 @@ def make_generate_node(model: BaseChatModel, history_turns: int = 0):
                 HumanMessage(content=prompt),
             ]
         )
-        return {"messages": [response]}
+        if rejected is None:
+            return {"messages": [response]}
+        return {
+            "messages": [response.model_copy(update={"id": rejected.id})],
+            "generation_retries": state["generation_retries"] + 1,
+        }
 
     return generate

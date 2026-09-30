@@ -1,4 +1,4 @@
-"""Stage 3a — terminal chat with memory over the agentic RAG graph.
+"""Stage 3b — terminal chat over the agentic RAG graph: memory + answer reflection.
 
 Run from the repo root:
 
@@ -19,7 +19,10 @@ Each node prints a line as it runs (graph.stream), so you can watch the loop.
 
 What to observe:
   1. A clear first question: contextualize_question passes it through (no
-     LLM call) -> retrieve -> grade_documents -> generate.
+     LLM call) -> retrieve -> grade_documents -> generate -> reflect, which
+     prints "grounded" — or "NOT grounded: <critique>" followed by a
+     regeneration that uses the critique (at most MAX_GENERATION_RETRIES).
+     Refusals ("not enough information") skip reflect.
   2. A follow-up ("how does it avoid infinite loops?"): contextualize
      rewrites it into a standalone question BEFORE retrieval.
   3. Quit, relaunch with --last: follow-ups still resolve — the history
@@ -121,6 +124,16 @@ def run_turn(graph, question: str, config: dict) -> dict:
                     f"  [transform_query] retry {update['retrieval_retries']}/"
                     f'{settings.max_retrieval_retries} -> "{update["search_query"]}"'
                 )
+            elif node == "generate" and "generation_retries" in update:
+                print(
+                    f"  [generate]        regenerating with the critique "
+                    f"({update['generation_retries']}/{settings.max_generation_retries})"
+                )
+            elif node == "reflect":
+                if update["answer_critique"]:
+                    print(f"  [reflect]         NOT grounded: {update['answer_critique']}")
+                else:
+                    print("  [reflect]         grounded")
             else:
                 print(f"  [{node}]")
     return final
@@ -146,7 +159,7 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
         print("[memory] no saved conversations yet — starting a new one")
     thread_id = thread_id or new_thread_id()
 
-    print("VoiceGraph — Stage 3a: agentic RAG with memory + clarify gate ('/new' = fresh conversation, 'exit' to quit)")
+    print("VoiceGraph — Stage 3b: agentic RAG with memory, clarify gate and answer reflection ('/new' = fresh conversation, 'exit' to quit)")
     announce(graph, thread_id)
     while True:
         try:
@@ -180,6 +193,13 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
         if sources:
             relevant = chunks(len(result["documents"])).replace(" chunk", " relevant chunk")
             details.append(f"{relevant} from: {', '.join(sources)}")
+            regenerations = result["generation_retries"]
+            if result["answer_critique"]:
+                details.append(f"UNVERIFIED: still not grounded after {regenerations} regeneration(s)")
+            elif regenerations:
+                details.append(f"grounded after {regenerations} regeneration(s)")
+            else:
+                details.append("grounded")
         else:
             details.append("no relevant chunks found")
         print(f"  ({'; '.join(details)})")

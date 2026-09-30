@@ -15,6 +15,7 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
 from app.graph.build import build_graph
+from app.graph.nodes.reflect import Reflection
 from app.graph.nodes.contextualize_question import Contextualized
 
 
@@ -46,11 +47,12 @@ def main() -> None:
         retriever=FakeRetriever(),
         grader=lambda question, query, doc: True,  # every chunk relevant -> no retry loop
         contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
+        critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
     )
 
     print(
         "Invoking graph: START -> contextualize_question -> retrieve -> "
-        "grade_documents -> generate -> END ...\n"
+        "grade_documents -> generate -> reflect -> END ...\n"
     )
     result = graph.invoke({"messages": [HumanMessage(content="Hello, VoiceGraph!")]})
 

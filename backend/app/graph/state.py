@@ -24,6 +24,13 @@ Stage 3: `question` — this turn's question made STANDALONE by
          an opener); empty when the question is clear. Written every turn
          by `contextualize_question`; the router sends a non-empty one to
          `clarify` instead of retrieval. No reducer (replace).
+Stage 3b: `answer_critique` — why `reflect` rejected the current answer
+         (which claim no chunk supports). Non-empty means "regenerate with
+         this feedback"; cleared when an answer passes. No reducer (replace).
+         `generation_retries` — how many times the answer was regenerated.
+         Incremented ONLY by `generate` when it rewrites a rejected answer;
+         the router after `reflect` compares it to the cap. Both are reset
+         per turn by `contextualize_question`. No reducer (replace).
 
 This file grows ONE field at a time as stages land, so its git history
 tells the story of how the graph evolved.
@@ -53,3 +60,5 @@ class AgentState(TypedDict):
     retrieval_retries: NotRequired[int]
     question: NotRequired[str]
     clarification: NotRequired[str]
+    answer_critique: NotRequired[str]
+    generation_retries: NotRequired[int]
