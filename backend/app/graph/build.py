@@ -72,10 +72,14 @@ All collaborators are injectable so tests stay fully offline:
   - `max_retrieval_retries` / `max_generation_retries` / `history_turns`
     override their settings.
   - `checkpointer` enables memory (SqliteSaver in chat.py, InMemorySaver in tests).
+  - `corpus_description` (() -> str) is what transform_query rewrites INTO;
+    default: CorpusStore().current — built from the documents at ingestion,
+    read at runtime, overridden by CORPUS_DESCRIPTION.
   - `searcher` (query -> list[Document]) enables the web-search gate; None
     (the default) keeps Stage 2's refusal at the retrieval cap.
 """
 
+from collections.abc import Callable
 from typing import Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -98,6 +102,7 @@ from app.graph.nodes.retrieve import make_retrieve_node
 from app.graph.nodes.transform_query import make_transform_query_node
 from app.graph.nodes.web_search import Searcher, make_web_search_node
 from app.graph.state import AgentState
+from app.rag.corpus import CorpusStore
 from app.rag.retriever import get_retriever
 
 
@@ -153,6 +158,7 @@ def build_graph(
     history_turns: int | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
     searcher: Searcher | None = None,
+    corpus_description: Callable[[], str] | None = None,
 ):
     web_gate = searcher is not None
     if web_gate and checkpointer is None:
@@ -183,7 +189,7 @@ def build_graph(
     builder.add_node("grade_documents", make_grade_documents_node(grader))
     builder.add_node(
         "transform_query",
-        make_transform_query_node(grader_model, settings.corpus_description),
+        make_transform_query_node(grader_model, corpus_description or CorpusStore().current),
     )
     builder.add_node("generate", make_generate_node(model, history_turns))
     builder.add_node("reflect", make_reflect_node(critic))

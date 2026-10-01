@@ -31,6 +31,7 @@ class ParsedFile:
     pages: list[ParsedPage]
     warnings: list[str] = field(default_factory=list)
     from_cache: bool = False
+    digest: str = ""  # sha256 of the file's bytes — identifies this VERSION of the file
 
 
 class ParseError(Exception):

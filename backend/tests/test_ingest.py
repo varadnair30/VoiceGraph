@@ -158,7 +158,7 @@ def test_new_model_with_different_vector_size_fails_clearly_and_keeps_data(
 
 
 def test_auto_sync_runs_only_when_the_folder_changes(data_dir, client, embeddings):
-    sync = AutoSync(client, data_dir, embeddings, parser=DocumentParser())
+    sync = AutoSync(client, data_dir, embeddings, parser=DocumentParser(), corpus=None)
 
     assert sync()["added"] == 7
     assert sync() is None  # unchanged -> no work at all
@@ -171,7 +171,7 @@ def test_file_deleted_during_chat_disappears_from_answers(data_dir, client, embe
     each question. k=4 covers every chunk's file here, so faq.md is
     retrieved whenever it exists."""
     (data_dir / "handbook.md").write_text("Vacation is 20 days per year.", encoding="utf-8")
-    sync = AutoSync(client, data_dir, embeddings, parser=DocumentParser())
+    sync = AutoSync(client, data_dir, embeddings, parser=DocumentParser(), corpus=None)
     sync()
     model = GenericFakeChatModel(
         messages=iter([AIMessage(content="answer [1]"), AIMessage(content="answer [1]")])
@@ -230,7 +230,9 @@ def test_auto_sync_retries_degraded_pages_after_the_interval(data_dir, client, e
         cache_dir=data_dir.parent / "cache", cloud=FlakyCloud(failures=1),
         max_retries=0, retry_interval_s=600, clock=clock,
     )
-    sync = AutoSync(client, data_dir, embeddings, parser=parser, retry_interval_s=600, clock=clock)
+    sync = AutoSync(
+        client, data_dir, embeddings, parser=parser, retry_interval_s=600, clock=clock, corpus=None
+    )
 
     first = sync()
     assert first["pages"]["degraded"] == 1

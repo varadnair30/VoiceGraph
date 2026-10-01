@@ -59,13 +59,12 @@ class Settings(BaseSettings):
     # gives up and answers honestly. LLMs grade; COUNTERS terminate — the
     # loop is bounded by this number, never by the model's judgment.
     max_retrieval_retries: int = Field(default=2, ge=0)
-    # What data/ is about. transform_query rewrites vague questions INTO this
-    # domain — update it when your documents change.
-    corpus_description: str = (
-        "LangGraph concepts (state, nodes, edges, conditional edges, cycles, "
-        "checkpointers, interrupts), agentic RAG (retrieval, grading, query "
-        "rewriting), and AI agent design"
-    )
+    # What data/ is about — transform_query rewrites vague questions INTO this
+    # domain. Built automatically from the documents (app/rag/corpus.py) and
+    # stored in corpus_file; setting CORPUS_DESCRIPTION overrides it verbatim.
+    corpus_description: str = ""
+    corpus_file: str = ".voicegraph/corpus.json"
+    corpus_max_chars: int = Field(default=600, ge=100)  # longer is condensed by an LLM
 
     # Memory (Stage 3)
     # SQLite file for checkpoints (conversation state per thread_id).

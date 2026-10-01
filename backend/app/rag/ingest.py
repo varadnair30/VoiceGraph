@@ -27,6 +27,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from qdrant_client import QdrantClient, models
 
 from app.config import settings
+from app.rag.corpus import CorpusStore, default_corpus_store
 from app.rag.parsers import SUPPORTED_SUFFIXES, DocumentParser, ParsedFile, default_document_parser
 from app.rag.retriever import get_embeddings, get_qdrant_client
 
@@ -117,11 +118,14 @@ def ingest(
     client: QdrantClient | None = None,
     embeddings: Embeddings | None = None,
     parser: DocumentParser | None = None,
+    corpus: CorpusStore | None = None,
     reset: bool = False,
 ) -> dict:
     """Sync the collection to mirror `data_dir`. Returns stats for the CLI.
 
     reset=True deletes the collection first and re-embeds everything.
+    corpus: when given, each new/changed document's description is
+    (re)generated and the corpus description re-assembled (app/rag/corpus.py).
     """
     client = client or get_qdrant_client()
     embeddings = embeddings or get_embeddings()
@@ -152,12 +156,15 @@ def ingest(
     if to_remove:
         client.delete(collection, points_selector=models.PointIdsList(points=to_remove))
 
+    report = parse_report(parsed)
+    if corpus is not None:
+        report["warnings"] += corpus.refresh(parsed)
     return {
         "files": len(parsed),
         "chunks": len(wanted),
         "added": len(to_add),
         "removed": len(to_remove),
-        **parse_report(parsed),
+        **report,
     }
 
 
@@ -200,6 +207,9 @@ def data_fingerprint(data_dir: str | Path) -> tuple:
     return tuple(fingerprint)
 
 
+_DEFAULT = object()
+
+
 class AutoSync:
     """Re-runs `ingest` when the data folder has changed since last time — or
     when the last sync left pages a retry might improve (degraded/deferred,
@@ -219,11 +229,14 @@ class AutoSync:
         parser: DocumentParser | None = None,
         retry_interval_s: float | None = None,
         clock=time.monotonic,
+        corpus: CorpusStore | None | object = _DEFAULT,
     ):
         self.client = client
         self.data_dir = data_dir or settings.data_dir
         self.embeddings = embeddings
         self.parser = parser or default_document_parser()
+        # The real corpus store by default; tests pass corpus=None (no LLM calls).
+        self.corpus = default_corpus_store() if corpus is _DEFAULT else corpus
         self.retry_interval_s = (
             settings.parse_retry_minutes * 60 if retry_interval_s is None else retry_interval_s
         )
@@ -239,7 +252,11 @@ class AutoSync:
         if fingerprint == self._fingerprint and not retry_due:
             return None
         stats = ingest(
-            self.data_dir, client=self.client, embeddings=self.embeddings, parser=self.parser
+            self.data_dir,
+            client=self.client,
+            embeddings=self.embeddings,
+            parser=self.parser,
+            corpus=self.corpus,
         )
         # Recorded only after success; taken BEFORE the sync, so a file that
         # changes mid-sync is picked up next time.

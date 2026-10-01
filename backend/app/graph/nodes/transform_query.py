@@ -7,9 +7,11 @@ graph decides where to go next" vs "conditional edge"), so a cheap model
 and the graph loops back to `retrieve` — this edge is the CYCLE.
 
 Two prompt lessons from live runs:
-  - The rewriter must know what the knowledge base is ABOUT
-    (settings.corpus_description). Without it, "going round and round
-    forever" became "energy dissipation in rotational systems".
+  - The rewriter must know what the knowledge base is ABOUT. Without it,
+    "going round and round forever" became "energy dissipation in
+    rotational systems". The description is read on EVERY rewrite from a
+    provider (Stage 5b: app/rag/corpus.py builds it from the documents), so
+    a document uploaded mid-conversation steers the very next rewrite.
   - It must describe what to LOOK FOR, not guess the answer — otherwise
     "capital of Australia?" became "Canberra ...", smuggling the model's
     own knowledge into the search (and into what the grader grades against).
@@ -17,6 +19,8 @@ Two prompt lessons from live runs:
 This is the ONLY place `retrieval_retries` is incremented, so the counter
 means exactly "number of rewrites" and the cap can't be bypassed.
 """
+
+from collections.abc import Callable
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -37,15 +41,15 @@ REWRITE_PROMPT = (
 )
 
 
-def make_transform_query_node(model: BaseChatModel, corpus_description: str):
-    system_prompt = REWRITE_PROMPT.format(corpus_description=corpus_description)
+def make_transform_query_node(model: BaseChatModel, corpus_description: str | Callable[[], str]):
+    describe = corpus_description if callable(corpus_description) else (lambda: corpus_description)
 
     def transform_query(state: AgentState) -> dict:
         question = state["question"]  # standalone (Stage 3), so follow-ups make sense
         previous = state["search_query"]
         response = model.invoke(
             [
-                SystemMessage(content=system_prompt),
+                SystemMessage(content=REWRITE_PROMPT.format(corpus_description=describe())),
                 HumanMessage(
                     content=f"User's question: {question}\nPrevious search query: {previous}"
                 ),

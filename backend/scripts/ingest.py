@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+from app.rag.corpus import default_corpus_store
 from app.rag.ingest import EmbeddingModelMismatchError, ingest, sync_report
 from app.rag.retriever import QdrantConnectionError
 
@@ -39,7 +40,7 @@ def main() -> None:
     args = parser.parse_args()
 
     try:
-        stats = ingest(args.dir, reset=args.reset)
+        stats = ingest(args.dir, corpus=default_corpus_store(), reset=args.reset)
     except (QdrantConnectionError, EmbeddingModelMismatchError) as exc:
         sys.exit(f"[rag] {exc}")
     if stats["files"] == 0:

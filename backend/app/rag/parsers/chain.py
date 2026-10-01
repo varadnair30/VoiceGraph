@@ -98,7 +98,7 @@ class DocumentParser:
             complete = all(page.quality == "full" for page in pages.values())
             due = self.clock() - attempted_at >= self.retry_interval_s
             if complete or not use_cloud or not due:
-                return ParsedFile(path.name, self._ordered(pages), from_cache=True)
+                return ParsedFile(path.name, self._ordered(pages), from_cache=True, digest=digest)
         else:
             pages = {}
 
@@ -112,7 +112,7 @@ class DocumentParser:
             pages = self._fill_locally(path, suffix, pages, warnings, degraded=cloud_preferred)
 
         self._save(digest, path.name, pages)
-        result = ParsedFile(path.name, self._ordered(pages), warnings)
+        result = ParsedFile(path.name, self._ordered(pages), warnings, digest=digest)
         if not result.pages:
             result.pages = [ParsedPage(1, "", "none", "deferred")]
         return result

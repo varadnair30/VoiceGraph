@@ -149,6 +149,17 @@ curl -N -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
 > retried every `PARSE_RETRY_MINUTES` — when the API succeeds, their chunks
 > are swapped automatically.
 >
+> **Corpus description (what your documents are about):** built
+> automatically at ingestion — gpt-4o-mini writes a one-line description per
+> document (once per file version), reconciled with your own optional
+> "what this is about" (your purpose/audience details are kept; if your
+> description clearly doesn't match the content, the sync warns you and a
+> content-based one is used). The query rewriter reads the assembled
+> description at runtime, so vague questions are rewritten into YOUR
+> documents' vocabulary — e.g. "what happens if I stop paying?" becomes
+> "subscription cancellation policy". Stored in `.voicegraph/corpus.json`;
+> setting `CORPUS_DESCRIPTION` in `.env` overrides it.
+>
 > ⚠️ `data/` holds YOUR documents. Commit only the sample files you mean to
 > publish — never `git add -A` with personal PDFs in there.
 
