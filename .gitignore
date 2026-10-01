@@ -16,6 +16,7 @@ build/
 *.db-wal
 *.sqlite3
 .qdrant_local/
+.voicegraph/
 
 # OS / editor
 .DS_Store

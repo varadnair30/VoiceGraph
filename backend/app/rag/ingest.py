@@ -1,8 +1,10 @@
-"""Document ingestion: data/ -> load -> chunk -> embed -> Qdrant, incrementally.
+"""Document ingestion: data/ -> parse -> chunk -> embed -> Qdrant, incrementally.
 
-Supported: .pdf, .md, .txt. Chunking uses recursive character splitting
-(splits on paragraph -> sentence -> word boundaries, in that order), which
-keeps semantic units together better than fixed-size slicing.
+Supported: .pdf, .docx, .pptx, .doc, .csv, .md, .txt — parsed by the chain in
+app/rag/parsers (Unstructured API -> local fallback -> deferred, with a page
+cache). Chunking uses recursive character splitting (paragraph -> sentence
+-> word boundaries), which keeps semantic units together better than
+fixed-size slicing.
 
 Incremental sync — the collection MIRRORS the data folder:
   - Every chunk gets a content-derived ID (source + page + text + embedding
@@ -14,10 +16,10 @@ Incremental sync — the collection MIRRORS the data folder:
     reader never sees a gap.
 """
 
+import time
 import uuid
 from pathlib import Path
 
-from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 from langchain_qdrant import QdrantVectorStore
@@ -25,11 +27,11 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 from qdrant_client import QdrantClient, models
 
 from app.config import settings
+from app.rag.parsers import SUPPORTED_SUFFIXES, DocumentParser, ParsedFile, default_document_parser
 from app.rag.retriever import get_embeddings, get_qdrant_client
 
 CHUNK_SIZE = 800
 CHUNK_OVERLAP = 150
-SUPPORTED_SUFFIXES = {".pdf", ".md", ".txt"}
 
 # Fixed namespace so the same chunk always hashes to the same UUID.
 _CHUNK_ID_NAMESPACE = uuid.uuid5(uuid.NAMESPACE_URL, "voicegraph/chunks")
@@ -50,18 +52,41 @@ def _supported_files(data_dir: str | Path) -> list[Path]:
     ]
 
 
-def load_documents(data_dir: str | Path) -> list[Document]:
-    docs: list[Document] = []
-    for path in _supported_files(data_dir):
-        if path.suffix.lower() == ".pdf":
-            docs.extend(PyPDFLoader(str(path)).load())
-        else:
-            docs.extend(TextLoader(str(path), encoding="utf-8").load())
+def parse_files(data_dir: str | Path, parser: DocumentParser) -> list[ParsedFile]:
+    return [parser.parse(path) for path in _supported_files(data_dir)]
 
-    # Normalize source metadata to a short, citable form
-    for doc in docs:
-        doc.metadata["source"] = Path(doc.metadata.get("source", "unknown")).name
-    return docs
+
+def to_documents(parsed: list[ParsedFile]) -> list[Document]:
+    """One Document per page that has text. `source` is the file name (what
+    gets cited); `page` is 1-based (PDF page, slide, CSV row group)."""
+    return [
+        Document(
+            page_content=page.text,
+            metadata={"source": file.source, "page": page.page, "parser": page.parser},
+        )
+        for file in parsed
+        for page in file.pages
+        if page.text.strip()
+    ]
+
+
+def load_documents(data_dir: str | Path, parser: DocumentParser | None = None) -> list[Document]:
+    return to_documents(parse_files(data_dir, parser or default_document_parser()))
+
+
+def parse_report(parsed: list[ParsedFile]) -> dict:
+    pages = {"full": 0, "degraded": 0, "deferred": 0}
+    parsers: dict[str, int] = {}
+    for file in parsed:
+        for page in file.pages:
+            pages[page.quality] += 1
+            if page.text.strip():
+                parsers[page.parser] = parsers.get(page.parser, 0) + 1
+    return {
+        "pages": pages,
+        "parsers": parsers,
+        "warnings": [warning for file in parsed for warning in file.warnings],
+    }
 
 
 def chunk_documents(docs: list[Document]) -> list[Document]:
@@ -91,6 +116,7 @@ def ingest(
     *,
     client: QdrantClient | None = None,
     embeddings: Embeddings | None = None,
+    parser: DocumentParser | None = None,
     reset: bool = False,
 ) -> dict:
     """Sync the collection to mirror `data_dir`. Returns stats for the CLI.
@@ -103,10 +129,11 @@ def ingest(
 
     # Load BEFORE touching the store: a missing data dir raises here instead
     # of being mistaken for "all files deleted".
-    docs = load_documents(data_dir or settings.data_dir)
+    parsed = parse_files(data_dir or settings.data_dir, parser or default_document_parser())
+    docs = to_documents(parsed)
 
     if reset and client.collection_exists(collection):
-        client.delete_collection(collection)
+        drop_collection(client, collection)
 
     wanted = {chunk_id(chunk): chunk for chunk in chunk_documents(docs)}
     stored = _stored_ids(client) if client.collection_exists(collection) else set()
@@ -126,19 +153,41 @@ def ingest(
         client.delete(collection, points_selector=models.PointIdsList(points=to_remove))
 
     return {
-        "files": len({d.metadata["source"] for d in docs}),
+        "files": len(parsed),
         "chunks": len(wanted),
         "added": len(to_add),
         "removed": len(to_remove),
+        **parse_report(parsed),
     }
 
 
 def summarize(stats: dict) -> str:
-    return (
+    text = (
         f"{stats['files']} file(s), {stats['chunks']} chunks — "
         f"{stats['added']} embedded, {stats['chunks'] - stats['added']} reused, "
         f"{stats['removed']} removed"
     )
+    pages = stats.get("pages")
+    if pages and (pages["degraded"] or pages["deferred"] or stats.get("parsers")):
+        parsers = ", ".join(f"{count} {name}" for name, count in sorted(stats["parsers"].items()))
+        text += (
+            f" | pages: {pages['full']} full, {pages['degraded']} degraded, "
+            f"{pages['deferred']} deferred ({parsers or 'no text'})"
+        )
+    return text
+
+
+def sync_report(stats: dict) -> list[str]:
+    """The summary line plus one line per parser warning — so a page that
+    fell back or was deferred is always visible, never silent."""
+    return [summarize(stats), *(f"warning: {w}" for w in stats.get("warnings", []))]
+
+
+def pending_pages(stats: dict | None) -> int:
+    """Pages a later sync may still improve (degraded or deferred)."""
+    if not stats or "pages" not in stats:
+        return 0
+    return stats["pages"]["degraded"] + stats["pages"]["deferred"]
 
 
 def data_fingerprint(data_dir: str | Path) -> tuple:
@@ -152,11 +201,14 @@ def data_fingerprint(data_dir: str | Path) -> tuple:
 
 
 class AutoSync:
-    """Re-runs `ingest` only when the data folder has changed since last time.
+    """Re-runs `ingest` when the data folder has changed since last time — or
+    when the last sync left pages a retry might improve (degraded/deferred,
+    e.g. the cloud parser was rate-limited) and the retry interval has passed.
 
-    Meant for long-running processes (chat.py now, the API server later) that
-    hold the Qdrant client: syncing through the SAME client means deletions
-    take effect immediately, including in embedded mode's in-memory copy.
+    Meant for long-running processes (chat.py, the API server) that hold the
+    Qdrant client: syncing through the SAME client means deletions take
+    effect immediately, including in embedded mode's in-memory copy. It also
+    holds ONE parser, so OCR models and the API client load once.
     """
 
     def __init__(
@@ -164,22 +216,51 @@ class AutoSync:
         client: QdrantClient,
         data_dir: str | Path | None = None,
         embeddings: Embeddings | None = None,
+        parser: DocumentParser | None = None,
+        retry_interval_s: float | None = None,
+        clock=time.monotonic,
     ):
         self.client = client
         self.data_dir = data_dir or settings.data_dir
         self.embeddings = embeddings
+        self.parser = parser or default_document_parser()
+        self.retry_interval_s = (
+            settings.parse_retry_minutes * 60 if retry_interval_s is None else retry_interval_s
+        )
+        self.clock = clock
         self._fingerprint: tuple | None = None
+        self._pending = 0
+        self._last_sync = 0.0
 
     def __call__(self) -> dict | None:
         """Returns ingest stats if a sync ran, None if nothing changed."""
         fingerprint = data_fingerprint(self.data_dir)
-        if fingerprint == self._fingerprint:
+        retry_due = self._pending and self.clock() - self._last_sync >= self.retry_interval_s
+        if fingerprint == self._fingerprint and not retry_due:
             return None
-        stats = ingest(self.data_dir, client=self.client, embeddings=self.embeddings)
+        stats = ingest(
+            self.data_dir, client=self.client, embeddings=self.embeddings, parser=self.parser
+        )
         # Recorded only after success; taken BEFORE the sync, so a file that
         # changes mid-sync is picked up next time.
         self._fingerprint = fingerprint
+        self._pending = pending_pages(stats)
+        self._last_sync = self.clock()
         return stats
+
+
+def drop_collection(client: QdrantClient, collection: str) -> None:
+    """Delete a collection AND its points.
+
+    Points are purged first because qdrant-client's embedded mode on Windows
+    (verified with 1.19.1) leaves a deleted collection's storage on disk and
+    RE-LOADS it when a collection of the same name is created again. A plain
+    delete_collection made `--reset` resurrect every old chunk — including
+    text since edited or deleted, which then never got removed. Purging the
+    points first makes whatever is left behind empty. Harmless in server mode.
+    """
+    client.delete(collection, points_selector=models.FilterSelector(filter=models.Filter()))
+    client.delete_collection(collection)
 
 
 def _stored_ids(client: QdrantClient) -> set[str]:

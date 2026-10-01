@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-from app.rag.ingest import EmbeddingModelMismatchError, ingest, summarize
+from app.rag.ingest import EmbeddingModelMismatchError, ingest, sync_report
 from app.rag.retriever import QdrantConnectionError
 
 
@@ -45,10 +45,10 @@ def main() -> None:
     if stats["files"] == 0:
         print(
             "No documents found — the collection is now empty. "
-            "Drop .pdf / .md / .txt files into data/ and re-run."
+            "Drop .pdf / .docx / .pptx / .doc / .csv / .md / .txt files into data/ and re-run."
         )
     else:
-        print(f"Synced {summarize(stats)}.")
+        print("Synced " + "\n  ".join(sync_report(stats)))
 
 
 if __name__ == "__main__":

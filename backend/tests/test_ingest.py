@@ -5,6 +5,7 @@ is a deterministic fake that counts how many chunks it was asked to embed.
 """
 
 import pytest
+from fpdf import FPDF
 from langchain_core.embeddings import DeterministicFakeEmbedding, Embeddings
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
@@ -12,9 +13,11 @@ from qdrant_client import QdrantClient
 
 from app.config import settings
 from app.graph.build import build_graph
-from app.graph.nodes.reflect import Reflection
 from app.graph.nodes.contextualize_question import Contextualized
+from app.graph.nodes.reflect import Reflection
 from app.rag.ingest import AutoSync, EmbeddingModelMismatchError, ingest
+from app.rag.parsers import DocumentParser, ParsedPage
+from app.rag.parsers.types import ParseError
 from app.rag.retriever import get_retriever
 
 
@@ -59,7 +62,12 @@ def embeddings():
 
 def run(data_dir, client, embeddings, **kwargs):
     embeddings.embedded = 0
-    return ingest(data_dir, client=client, embeddings=embeddings, **kwargs)
+    # Local-only, uncached parser: no Unstructured calls, no cache in the repo.
+    return ingest(data_dir, client=client, embeddings=embeddings, parser=DocumentParser(), **kwargs)
+
+
+def counts(stats: dict) -> dict:
+    return {key: stats[key] for key in ("files", "chunks", "added", "removed")}
 
 
 def stored_texts(client) -> list[str]:
@@ -70,7 +78,7 @@ def stored_texts(client) -> list[str]:
 def test_first_sync_embeds_every_chunk(data_dir, client, embeddings):
     stats = run(data_dir, client, embeddings)
 
-    assert stats == {"files": 2, "chunks": 7, "added": 7, "removed": 0}
+    assert counts(stats) == {"files": 2, "chunks": 7, "added": 7, "removed": 0}
     assert embeddings.embedded == 7
     assert len(stored_texts(client)) == 7
 
@@ -107,7 +115,7 @@ def test_new_file_embeds_only_that_file(data_dir, client, embeddings):
     stats = run(data_dir, client, embeddings)
 
     assert embeddings.embedded == 3
-    assert stats == {"files": 3, "chunks": 10, "added": 3, "removed": 0}
+    assert counts(stats) == {"files": 3, "chunks": 10, "added": 3, "removed": 0}
 
 
 def test_deleted_file_is_removed_without_embedding(data_dir, client, embeddings):
@@ -126,7 +134,7 @@ def test_reset_rebuilds_from_scratch(data_dir, client, embeddings):
     stats = run(data_dir, client, embeddings, reset=True)
 
     assert embeddings.embedded == 7
-    assert stats == {"files": 2, "chunks": 7, "added": 7, "removed": 0}
+    assert counts(stats) == {"files": 2, "chunks": 7, "added": 7, "removed": 0}
     assert len(stored_texts(client)) == 7
 
 
@@ -150,7 +158,7 @@ def test_new_model_with_different_vector_size_fails_clearly_and_keeps_data(
 
 
 def test_auto_sync_runs_only_when_the_folder_changes(data_dir, client, embeddings):
-    sync = AutoSync(client, data_dir, embeddings)
+    sync = AutoSync(client, data_dir, embeddings, parser=DocumentParser())
 
     assert sync()["added"] == 7
     assert sync() is None  # unchanged -> no work at all
@@ -163,7 +171,7 @@ def test_file_deleted_during_chat_disappears_from_answers(data_dir, client, embe
     each question. k=4 covers every chunk's file here, so faq.md is
     retrieved whenever it exists."""
     (data_dir / "handbook.md").write_text("Vacation is 20 days per year.", encoding="utf-8")
-    sync = AutoSync(client, data_dir, embeddings)
+    sync = AutoSync(client, data_dir, embeddings, parser=DocumentParser())
     sync()
     model = GenericFakeChatModel(
         messages=iter([AIMessage(content="answer [1]"), AIMessage(content="answer [1]")])
@@ -185,3 +193,70 @@ def test_file_deleted_during_chat_disappears_from_answers(data_dir, client, embe
     assert sources_for("Where can I park?") == {"faq.md", "handbook.md"}
     (data_dir / "faq.md").unlink()
     assert sources_for("Where can I park?") == {"handbook.md"}
+
+
+class FlakyCloud:
+    """Unstructured stand-in that fails `failures` times, then succeeds."""
+
+    def __init__(self, failures: int):
+        self.failures = failures
+
+    def parse(self, path, page_range=None):
+        if self.failures:
+            self.failures -= 1
+            raise ParseError("rate limited")
+        numbers = range(page_range[0], page_range[1] + 1) if page_range else [1]
+        return [ParsedPage(n, f"cloud text for page {n}", "unstructured", "full") for n in numbers]
+
+
+class Clock:
+    now = 1_000.0
+
+    def __call__(self):
+        return self.now
+
+
+def test_auto_sync_retries_degraded_pages_after_the_interval(data_dir, client, embeddings):
+    """data/ doesn't change — but a page that fell back to local parsing
+    during an outage is retried once the interval passes, and its chunks are
+    swapped for the upgraded text."""
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=12)
+    pdf.multi_cell(0, 8, "Offer letter: joining date and salary details.")
+    pdf.output(str(data_dir / "offer.pdf"))
+    clock = Clock()
+    parser = DocumentParser(
+        cache_dir=data_dir.parent / "cache", cloud=FlakyCloud(failures=1),
+        max_retries=0, retry_interval_s=600, clock=clock,
+    )
+    sync = AutoSync(client, data_dir, embeddings, parser=parser, retry_interval_s=600, clock=clock)
+
+    first = sync()
+    assert first["pages"]["degraded"] == 1
+    assert sync() is None  # unchanged folder, inside the interval: nothing runs
+    clock.now += 601
+    upgraded = sync()
+
+    assert upgraded["pages"] == {"full": 3, "degraded": 0, "deferred": 0}
+    assert upgraded["added"] == 1 and upgraded["removed"] == 1  # the page's chunk was swapped
+    assert any("cloud text for page 1" in t for t in stored_texts(client))
+
+
+def test_reset_on_disk_does_not_resurrect_old_chunks(data_dir, embeddings, tmp_path):
+    """Embedded Qdrant ON DISK (the in-memory client used elsewhere hides
+    this): qdrant-client on Windows re-loads a deleted collection's storage
+    when it's recreated. Reset must still start from nothing — text edited
+    away before the reset must not come back."""
+    client = QdrantClient(path=str(tmp_path / "qdrant"))
+    try:
+        run(data_dir, client, embeddings)
+        (data_dir / "faq.md").write_text("Parking costs 5 USD on weekdays.", encoding="utf-8")
+        run(data_dir, client, embeddings, reset=True)
+        texts = stored_texts(client)
+    finally:
+        client.close()
+
+    assert len(texts) == 7
+    assert not any("free on weekends" in t for t in texts)  # the pre-edit text
+    assert any("5 USD on weekdays" in t for t in texts)

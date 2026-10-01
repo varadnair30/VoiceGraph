@@ -138,19 +138,21 @@ def production_graph(checkpointer: BaseCheckpointSaver):
     """The real wiring: Qdrant + OpenAI (+ Tavily when TAVILY_API_KEY is set)."""
     from app.graph.build import build_graph
     from app.graph.nodes.web_search import make_tavily_searcher
-    from app.rag.ingest import AutoSync, summarize
+    from app.rag.ingest import AutoSync, sync_report
     from app.rag.retriever import LockedRetriever, get_qdrant_client, get_vector_store
 
     lock = threading.Lock()
     client = get_qdrant_client()
     auto_sync = AutoSync(client)
-    print(f"[sync] {summarize(auto_sync())}")  # creates the collection before the store opens
+    for line in sync_report(auto_sync()):  # creates the collection before the store opens
+        print(f"[sync] {line}")
 
     def sync_before_run() -> None:
         with lock:
             stats = auto_sync()
         if stats and (stats["added"] or stats["removed"]):
-            print(f"[sync] data/ changed — {summarize(stats)}")
+            for line in sync_report(stats):
+                print(f"[sync] updated — {line}")
 
     searcher = None
     if settings.tavily_api_key:

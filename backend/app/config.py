@@ -42,6 +42,18 @@ class Settings(BaseSettings):
     data_dir: str = "data"
     retrieval_k: int = 4
 
+    # Document parsing (Stage 5b) — see app/rag/parsers/chain.py
+    # Unstructured is the preferred parser for PDF/DOCX/PPTX/DOC when a
+    # key is set; otherwise (or when it fails) local parsers take over.
+    # Unstructured TRANSFORM (dashboard keys at transform.unstructured.io).
+    unstructured_api_key: str = ""
+    unstructured_api_url: str = ""  # empty = https://transform.unstructured.io
+    unstructured_profile: str = ""  # empty = the service's default parsing profile
+    parse_max_retries: int = Field(default=3, ge=0)  # per request, on 429/5xx/network
+    parse_retry_minutes: int = Field(default=10, ge=0)  # cooldown before re-trying degraded pages
+    ocr_dpi: int = Field(default=200, ge=72)  # render resolution for scanned pages
+    parse_cache_dir: str = ".voicegraph/parse_cache"
+
     # Agentic RAG (Stage 2)
     # How many times transform_query may rewrite the search before the graph
     # gives up and answers honestly. LLMs grade; COUNTERS terminate — the

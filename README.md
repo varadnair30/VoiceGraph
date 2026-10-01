@@ -125,6 +125,33 @@ curl -N -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
 > startup and before each question whenever `data/` changes — add, edit or
 > delete a file mid-conversation and the next answer reflects it.
 
+> **Supported files:** `.pdf`, `.docx`, `.pptx`, `.doc`, `.csv`, `.md`, `.txt`.
+> Parsing is a chain (`backend/app/rag/parsers/`):
+> 1. **Unstructured Transform** (optional — set `UNSTRUCTURED_API_KEY` from the
+>    transform.unstructured.io dashboard) for PDF/DOCX/PPTX/DOC: layout-aware,
+>    OCRs scans, tables kept as rows. Note: this sends those documents to
+>    Unstructured's servers.
+>    Rate limits and server errors are retried with backoff (honouring
+>    `Retry-After`).
+> 2. **Local fallback** (or the only path without a key): pdfplumber for PDF
+>    text + tables, **RapidOCR** for scanned pages (pip-only, English),
+>    python-docx, python-pptx (slides + speaker notes). CSV/MD/TXT are always
+>    parsed locally — exact and free.
+> 3. **Deferred**: a page that yielded no text (e.g. a scan whose OCR
+>    failed, an old `.doc` without a key) isn't searchable yet — it's
+>    reported, never silently dropped, and retried later.
+>
+> Every page records its parser and quality (`full` / `degraded` /
+> `deferred`), shown in the sync summary. Parsed pages are cached in
+> `.voicegraph/parse_cache/` by file content: unchanged files are never
+> parsed (or billed) twice, PDFs go to the API in page batches saved as they
+> finish (a failure on page 40 keeps pages 1–39), and degraded pages are
+> retried every `PARSE_RETRY_MINUTES` — when the API succeeds, their chunks
+> are swapped automatically.
+>
+> ⚠️ `data/` holds YOUR documents. Commit only the sample files you mean to
+> publish — never `git add -A` with personal PDFs in there.
+
 > **Qdrant mode** (`QDRANT_MODE` in `.env`):
 > - `auto` (default) — use the Docker server; if it's unreachable, fall back
 >   to Qdrant's *embedded local mode* (`.qdrant_local/`, zero Docker) with a

@@ -60,7 +60,7 @@ from app.api.events import TurnTelemetry
 from app.config import settings
 from app.graph.build import build_graph
 from app.graph.nodes.web_search import make_tavily_searcher
-from app.rag.ingest import AutoSync, EmbeddingModelMismatchError, summarize
+from app.rag.ingest import AutoSync, EmbeddingModelMismatchError, sync_report
 from app.rag.retriever import QdrantConnectionError, get_qdrant_client, get_retriever
 
 
@@ -247,7 +247,8 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
         # deletions are visible to the next question immediately.
         client = get_qdrant_client()
         sync = AutoSync(client)
-        print(f"[sync] {summarize(sync())}")
+        for line in sync_report(sync()):
+            print(f"[sync] {line}")
         graph = build_graph(
             retriever=get_retriever(client), checkpointer=checkpointer, searcher=searcher
         )
@@ -283,7 +284,8 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
             try:
                 stats = sync()
                 if stats and (stats["added"] or stats["removed"]):
-                    print(f"[sync] data/ changed — {summarize(stats)}")
+                    for line in sync_report(stats):
+                        print(f"[sync] updated — {line}")
                 final, pending = run_graph(
                     graph, {"messages": [HumanMessage(content=question)]}, config, question
                 )
