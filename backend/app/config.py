@@ -92,6 +92,7 @@ class Settings(BaseSettings):
     # OpenAI/Tavily credit. Exposing it is a deliberate env change (Stage 8).
     api_host: str = "127.0.0.1"
     api_port: int = 8000
+    max_upload_mb: int = Field(default=25, ge=1)  # POST /documents size limit
 
 
 settings = Settings()

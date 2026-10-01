@@ -17,7 +17,7 @@ from langchain_core.documents import Document
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
-from app.api.server import create_app
+from app.api.server import AppRuntime, create_app
 from app.graph.build import build_graph
 from app.graph.nodes.contextualize_question import Contextualized
 from app.graph.nodes.reflect import Reflection
@@ -79,7 +79,7 @@ def factory(
             checkpointer=checkpointer,
             searcher=(lambda query: list(WEB_DOCS)) if web else None,
         )
-        return graph, None
+        return AppRuntime(graph)
 
     return build
 

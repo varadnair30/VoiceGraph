@@ -90,6 +90,15 @@ uv run python backend/scripts/serve.py
 | `POST /threads/{id}/resume` `{approved: bool}` | SSE stream of the rest of a turn paused at the web-search gate |
 | `GET /threads/{id}` | history, `pending` gate proposal (re-render after a reload), `last` answer, `running` |
 | `GET /health` | |
+| `POST /documents` (multipart `file`, optional `description`) | upload into `data/` → parsed, embedded and described before the response, which carries the page status, the reconciled description and any mismatch warning |
+| `GET /documents` | every document: pages (`full`/`degraded`/`deferred`), parsers, description |
+| `PUT /documents/{name}/description` `{description}` | change "what this is about" → re-reconciled |
+| `DELETE /documents/{name}` | removes the file, its chunks and its description |
+
+Uploads accept `.pdf .docx .pptx .doc .csv .md .txt` up to `MAX_UPLOAD_MB`
+(25); file names are reduced to a safe bare name inside `data/`. In
+`chat.py`, `/about "<file>" <text>` does the same as the PUT; `/about` alone
+lists the documents.
 
 Every stream starts with `{"type": "thread", "thread_id"}` — that's how a
 client learns the id of a thread `POST /chat` just created. Then: `node`

@@ -117,6 +117,16 @@ class DocumentParser:
             result.pages = [ParsedPage(1, "", "none", "deferred")]
         return result
 
+    def cached(self, path: Path) -> ParsedFile | None:
+        """What the cache knows about this file version, without parsing it
+        (None if it hasn't been parsed yet) — for listing document status."""
+        path = Path(path)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        cached = self._load(digest)
+        if cached is None:
+            return None
+        return ParsedFile(path.name, self._ordered(cached[0]), from_cache=True, digest=digest)
+
     # ---- cloud --------------------------------------------------------------
 
     def _cloud(self, path, suffix, digest, pages: dict[int, ParsedPage]):

@@ -7,7 +7,8 @@ Run from the repo root:
     uv run python backend/scripts/chat.py --thread <id>   # resume a specific one
 
 While chatting: /new starts a fresh conversation, exit quits (and prints
-the command to resume). Conversations are checkpointed to
+the command to resume). /about <file> <text> tells VoiceGraph what a
+document is about (quote names with spaces); /about alone lists documents. Conversations are checkpointed to
 settings.checkpoint_db (SQLite), keyed by thread id, so they survive
 restarts.
 
@@ -60,6 +61,7 @@ from app.api.events import TurnTelemetry
 from app.config import settings
 from app.graph.build import build_graph
 from app.graph.nodes.web_search import make_tavily_searcher
+from app.rag.documents import DocumentError, DocumentService, parse_about_command
 from app.rag.ingest import AutoSync, EmbeddingModelMismatchError, sync_report
 from app.rag.retriever import QdrantConnectionError, get_qdrant_client, get_retriever
 
@@ -222,6 +224,25 @@ def report(final: dict, question: str) -> None:
     print(f"  ({'; '.join(details)})")
 
 
+def about(documents: DocumentService, rest: str) -> None:
+    """/about <file> <text>: set what a document is about (reconciled with its
+    content right away); /about <file>: show it; /about: list documents."""
+    if not rest:
+        print('  usage: /about <file> <what it is about>   (quote names with spaces: /about "my file.pdf" ...)')
+        for doc in documents.list_all():
+            print(f"    {doc['name']}: {doc['description'] or '(not described yet)'}")
+        return
+    name, text = parse_about_command(rest)
+    try:
+        info = documents.set_description(name, text) if text else documents.info(documents.resolve(name))
+    except DocumentError as exc:
+        print(f"  [about] {exc.message}")
+        return
+    print(f"  [about] {info['name']}: {info['description'] or '(not described yet)'}")
+    if info["description_matches"] is False:
+        print(f"  [about] note: your description doesn't match the content — {info['description_note']}")
+
+
 def resume_pending(graph, thread_id: str) -> None:
     """The durability demo: a thread left paused at the gate (even by a
     process that has since exited) shows its proposal again, and answering
@@ -252,6 +273,12 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
         graph = build_graph(
             retriever=get_retriever(client), checkpointer=checkpointer, searcher=searcher
         )
+        documents = DocumentService(
+            settings.data_dir,
+            sync=lambda force: sync(force=force),
+            parser=sync.parser,
+            corpus=sync.corpus,
+        )
     except (QdrantConnectionError, EmbeddingModelMismatchError) as exc:
         sys.exit(f"[rag] {exc}")
     except openai.OpenAIError as exc:  # missing/invalid key fails here, at startup
@@ -265,7 +292,7 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
     thread_id = thread_id or new_thread_id()
 
     print("VoiceGraph — Stage 5: agentic RAG with memory, reflection and a human web-search gate "
-          "('/new' = fresh conversation, 'exit' to quit)")
+          "('/new' = fresh conversation, '/about' = describe a document, 'exit' to quit)")
     announce(graph, thread_id)
     try:
         resume_pending(graph, thread_id)
@@ -279,6 +306,9 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
             if question == "/new":
                 thread_id = new_thread_id()
                 announce(graph, thread_id)
+                continue
+            if question.split(" ", 1)[0] == "/about":
+                about(documents, question[len("/about"):].strip())
                 continue
             config = thread_config(thread_id)
             try:

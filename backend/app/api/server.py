@@ -5,6 +5,15 @@
     GET  /threads/{id}                                   -> history + pending web-search gate
     GET  /health
 
+    Documents (Stage 5b — data/ over HTTP; see app/rag/documents.py):
+    POST   /documents                multipart: file, description? -> parse status + reconciled description
+    GET    /documents                                              -> every document's status
+    PUT    /documents/{name}/description  {description}            -> re-reconciled description
+    DELETE /documents/{name}                                       -> file, chunks and description removed
+  Each change runs a forced sync before responding, so the response already
+  shows how the file was parsed and any "your description doesn't match"
+  warning. Uploads can take a while with cloud parsing (paid once — cached).
+
 Every stream starts with {"type": "thread", "thread_id"} — a POST that
 creates a thread has no other way to tell the client which id to resume.
 Event types and their meaning: app/api/events.py.
@@ -23,6 +32,7 @@ Errors are JSON `{"detail": {"code", "message"}}` with distinct codes:
   409 nothing_to_resume    resume, but the thread isn't paused at the gate
   409 pending_web_search   a new question while the thread waits at the gate
                            (answer it via /resume first — same rule as chat.py)
+  400 bad_filename / 404 document_not_found / 413 too_large / 415 unsupported_type
 
 Concurrency: different threads run in parallel. Graph nodes are sync and
 LangGraph runs them on worker threads, so every Qdrant access shares one
@@ -40,8 +50,9 @@ import threading
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -52,16 +63,28 @@ from sse_starlette import EventSourceResponse
 
 from app.api.events import TurnTelemetry, summarize_state
 from app.config import settings
+from app.rag.documents import DocumentError, DocumentService
 
 STREAM_MODES = ["updates", "messages", "values"]
 
-# (checkpointer) -> (compiled graph, before_run hook or None)
-GraphFactory = Callable[[BaseCheckpointSaver], tuple[object, Callable[[], None] | None]]
+@dataclass
+class AppRuntime:
+    graph: object
+    before_run: Callable[[], None] | None = None  # e.g. sync data/ before each turn
+    documents: DocumentService | None = None  # /documents endpoints; None -> 503
+
+
+# (checkpointer) -> AppRuntime
+RuntimeFactory = Callable[[BaseCheckpointSaver], AppRuntime]
 
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1)
     thread_id: str | None = None
+
+
+class DescriptionRequest(BaseModel):
+    description: str | None = None  # null/empty clears it
 
 
 class ResumeRequest(BaseModel):
@@ -134,7 +157,7 @@ async def sse(thread_id: str, queue: asyncio.Queue) -> AsyncIterator[dict]:
         yield {"event": event["type"], "data": json.dumps(event)}
 
 
-def production_graph(checkpointer: BaseCheckpointSaver):
+def production_runtime(checkpointer: BaseCheckpointSaver) -> AppRuntime:
     """The real wiring: Qdrant + OpenAI (+ Tavily when TAVILY_API_KEY is set)."""
     from app.graph.build import build_graph
     from app.graph.nodes.web_search import make_tavily_searcher
@@ -147,12 +170,14 @@ def production_graph(checkpointer: BaseCheckpointSaver):
     for line in sync_report(auto_sync()):  # creates the collection before the store opens
         print(f"[sync] {line}")
 
-    def sync_before_run() -> None:
+    def sync(force: bool = False) -> dict | None:
+        # One lock for every Qdrant access: chat turns, uploads, retrieval.
         with lock:
-            stats = auto_sync()
-        if stats and (stats["added"] or stats["removed"]):
+            stats = auto_sync(force=force)
+        if stats and (stats["added"] or stats["removed"] or force):
             for line in sync_report(stats):
                 print(f"[sync] updated — {line}")
+        return stats
 
     searcher = None
     if settings.tavily_api_key:
@@ -162,21 +187,29 @@ def production_graph(checkpointer: BaseCheckpointSaver):
         checkpointer=checkpointer,
         searcher=searcher,
     )
-    return graph, sync_before_run
+    documents = DocumentService(
+        settings.data_dir,
+        sync=sync,
+        parser=auto_sync.parser,
+        corpus=auto_sync.corpus,
+        max_bytes=settings.max_upload_mb * 1024 * 1024,
+    )
+    return AppRuntime(graph, before_run=lambda: sync(False), documents=documents)
 
 
-def create_app(graph_factory: GraphFactory | None = None, checkpoint_db: str | None = None) -> FastAPI:
-    """App factory. Tests pass a `graph_factory` built from fakes and a temp
+def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str | None = None) -> FastAPI:
+    """App factory. Tests pass a `runtime_factory` built from fakes and a temp
     `checkpoint_db`; `uvicorn --factory` calls it with no arguments."""
-    factory = graph_factory or production_graph
+    factory = runtime_factory or production_runtime
     db_path = str(checkpoint_db or settings.checkpoint_db)
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
-            graph, before_run = factory(checkpointer)
-            app.state.graph = graph
-            app.state.registry = RunRegistry(graph, before_run)
+            runtime = factory(checkpointer)
+            app.state.graph = runtime.graph
+            app.state.registry = RunRegistry(runtime.graph, runtime.before_run)
+            app.state.documents = runtime.documents
             yield
             await app.state.registry.drain()
 
@@ -184,13 +217,49 @@ def create_app(graph_factory: GraphFactory | None = None, checkpoint_db: str | N
     app.add_middleware(
         CORSMiddleware,
         allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
-        allow_methods=["GET", "POST"],
+        allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["*"],
     )
 
     @app.get("/health")
     async def health() -> dict:
         return {"status": "ok"}
+
+    def documents_of(request: Request) -> DocumentService:
+        service = request.app.state.documents
+        if service is None:
+            raise api_error(503, "documents_unavailable", "Document management is not enabled.")
+        return service
+
+    async def run_documents(call, *args):
+        # Blocking work (parsing, embedding, LLM descriptions) off the event loop.
+        try:
+            return await asyncio.to_thread(call, *args)
+        except DocumentError as exc:
+            raise api_error(exc.status, exc.code, exc.message) from exc
+
+    @app.get("/documents")
+    async def list_documents(request: Request) -> dict:
+        return {"documents": await run_documents(documents_of(request).list_all)}
+
+    @app.post("/documents")
+    async def upload_document(
+        request: Request,
+        file: UploadFile = File(...),
+        description: str | None = Form(None),
+    ) -> dict:
+        service = documents_of(request)
+        content = await file.read(service.max_bytes + 1)  # one byte over is enough to refuse
+        return await run_documents(service.save, file.filename or "", content, description)
+
+    @app.put("/documents/{name}/description")
+    async def describe_document(name: str, body: DescriptionRequest, request: Request) -> dict:
+        return await run_documents(documents_of(request).set_description, name, body.description)
+
+    @app.delete("/documents/{name}")
+    async def delete_document(name: str, request: Request) -> dict:
+        await run_documents(documents_of(request).delete, name)
+        return {"deleted": name}
 
     @app.post("/chat")
     async def chat(body: ChatRequest, request: Request):

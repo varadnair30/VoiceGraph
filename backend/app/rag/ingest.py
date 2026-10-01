@@ -155,6 +155,11 @@ def ingest(
         store.add_documents([wanted[point_id] for point_id in to_add], ids=to_add)
     if to_remove:
         client.delete(collection, points_selector=models.PointIdsList(points=to_remove))
+    if not client.collection_exists(collection):
+        # Even with NO documents the collection must exist: chat.py and the
+        # API open a retriever on it at startup. Starting empty and uploading
+        # via POST /documents is a normal flow — it used to crash here.
+        _ensure_collection(client, embeddings)
 
     report = parse_report(parsed)
     if corpus is not None:
@@ -245,11 +250,13 @@ class AutoSync:
         self._pending = 0
         self._last_sync = 0.0
 
-    def __call__(self) -> dict | None:
-        """Returns ingest stats if a sync ran, None if nothing changed."""
+    def __call__(self, force: bool = False) -> dict | None:
+        """Returns ingest stats if a sync ran, None if nothing changed.
+        force=True syncs regardless — e.g. after a user's description changed,
+        which alters no file but needs the corpus re-reconciled."""
         fingerprint = data_fingerprint(self.data_dir)
         retry_due = self._pending and self.clock() - self._last_sync >= self.retry_interval_s
-        if fingerprint == self._fingerprint and not retry_due:
+        if not force and fingerprint == self._fingerprint and not retry_due:
             return None
         stats = ingest(
             self.data_dir,

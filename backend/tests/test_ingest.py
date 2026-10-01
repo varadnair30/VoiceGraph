@@ -262,3 +262,16 @@ def test_reset_on_disk_does_not_resurrect_old_chunks(data_dir, embeddings, tmp_p
     assert len(texts) == 7
     assert not any("free on weekends" in t for t in texts)  # the pre-edit text
     assert any("5 USD on weekdays" in t for t in texts)
+
+
+def test_an_empty_data_folder_still_creates_the_collection(tmp_path, client, embeddings):
+    """chat.py and the API open a retriever at startup — starting with an
+    empty data/ (then uploading) must not crash on a missing collection."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    stats = run(empty, client, embeddings)
+
+    assert stats["files"] == 0
+    assert client.collection_exists(settings.qdrant_collection)
+    assert client.count(settings.qdrant_collection).count == 0
+    get_retriever(client, embeddings).invoke("anything")  # opens and searches fine
