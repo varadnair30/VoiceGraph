@@ -53,7 +53,7 @@ in LangSmith traces) and **by detection at the infrastructure layer**.
 | 2 | `grade_documents` + `transform_query` loop (capped) | **Conditional edges + cycles** | ✅ |
 | 3a | SqliteSaver + `thread_id`; `contextualize_question` for follow-ups + clarify gate (asks back on vague questions) | Checkpointers, threads, per-turn state | ✅ |
 | 3b | `reflect` node (answer critic, critique-informed capped regeneration) | Reflection — the second cycle | ✅ |
-| 4 | `interrupt()` human gate → Tavily web search | Durable human-in-the-loop | ⬜ |
+| 4 | `interrupt()` human gate → Tavily web search (survives process restarts) | Durable human-in-the-loop (`interrupt()` + `Command`) | ✅ |
 | 5 | FastAPI `/chat` + `astream_events` → SSE | Streaming, async invocation | ⬜ |
 | 6 | Deepgram streaming STT + sentence-streamed ElevenLabs TTS + filler audio | I/O-agnostic graph; latency engineering | ⬜ |
 | 7 | React UI (mic, transcript, live node status, threads) | Consuming the event stream | ⬜ |

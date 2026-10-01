@@ -30,6 +30,7 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from app.graph.history import recent_history, split_current_turn
+from app.graph.nodes.web_search import is_web_source
 from app.graph.state import AgentState
 
 SYSTEM_PROMPT = (
@@ -39,8 +40,18 @@ SYSTEM_PROMPT = (
     "contain the answer, say you don't have enough information — do not "
     "improvise. Earlier conversation is only there to help you understand "
     "the question; never state facts from it that the context chunks don't "
-    "support. Answer in plain, speakable sentences — your answers will "
-    "be read aloud."
+    "support. Answer in plain, speakable sentences — your answers will be "
+    "read aloud."
+)
+
+# Added to the PROMPT only when the chunks come from the web. A general
+# system-prompt rule ("if a source starts with 'web:', say so") was ignored
+# live — gpt-4o answered "The capital of Australia is Canberra [1][2]." — and
+# for a voice product, provenance you can't hear doesn't exist.
+WEB_PROVENANCE_INSTRUCTION = (
+    "These chunks come from a live web search the user approved, NOT from "
+    "their own documents. Begin your answer by saying so out loud, e.g. "
+    "'According to a web search, ...'."
 )
 
 CORRECTION_INSTRUCTION = (
@@ -68,6 +79,8 @@ def make_generate_node(model: BaseChatModel, history_turns: int = 0):
             f"Context chunks:\n{format_context(state['documents'])}\n\n"
             f"Question: {state['question']}"
         )
+        if any(is_web_source(doc) for doc in state["documents"]):
+            prompt += f"\n\n{WEB_PROVENANCE_INSTRUCTION}"
         critique = state.get("answer_critique", "")
         rejected = this_turn[-1] if critique else None
         if rejected is not None:

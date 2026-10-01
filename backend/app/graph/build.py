@@ -1,18 +1,25 @@
-"""Graph wiring — Stage 3b: agentic RAG with memory and answer reflection.
+"""Graph wiring — Stage 4: agentic RAG with memory, reflection and a human gate.
 
     START ──► contextualize_question ─┬─(unclear)─► clarify ──► END
                                       │
                                       └─(clear)──► retrieve ──► grade_documents ─┬─(relevant chunks)─────────────► generate
-                                                      ▲                          ├─(none relevant, cap hit)──────► generate
+                                                      ▲                          ├─(none relevant, cap hit)──────► propose_web_search*
                                                       │                          └─(none relevant, retries left)─► transform_query
                                                       │                                                                  │
                                                       └──────────────────────────────────────────────────────────────────┘
                                                                                (CYCLE 1: retrieval)
 
+    propose_web_search ──⏸ interrupt() ── human answers via Command(resume=...) ──┬─(approved)─► web_search ──► generate
+                                                                                   └─(rejected)─► generate (no documents: refusal)
+
     generate ─┬─(no documents: honest refusal)──► END
               └─(documents)──► reflect ─┬─(grounded, or regeneration cap hit)──► END
                     ▲                   │
                     └───────────────────┘  (not grounded, retries left)  (CYCLE 2: generation)
+
+    * Only when a `searcher` is configured (chat.py: TAVILY_API_KEY set).
+      Without one, the cap-hit branch goes straight to generate's honest
+      refusal, as in Stage 2.
 
 Stage 1 was a straight line; Stage 2 added the two things a chain can't do:
   - a CONDITIONAL EDGE: after grading, a plain function reads state and
@@ -45,6 +52,15 @@ each cycle runs at most N extra times. When the retrieval cap is hit,
 answer; when the generation cap is hit, the last answer stands and
 `answer_critique` still records what the critic objected to.
 
+Stage 4 adds a HUMAN GATE. When the retrieval cap is hit and a web
+`searcher` is configured, the graph doesn't refuse straight away: it
+proposes a web search and pauses on interrupt() until a human answers with
+Command(resume=True/False) — possibly from another process, because the
+pause is stored in the checkpointer. Approved: web results (sources
+"web: <url>") go to generate and through reflect like any chunks. Rejected:
+the honest refusal. interrupt() needs a checkpointer, so a searcher without
+one is rejected at build time rather than failing mid-conversation.
+
 Multi-LLM cost pattern: `model` (settings.generation_model) writes answers;
 `grader_model` (settings.grader_model, cheaper) contextualizes, grades,
 rewrites and critiques.
@@ -56,6 +72,8 @@ All collaborators are injectable so tests stay fully offline:
   - `max_retrieval_retries` / `max_generation_retries` / `history_turns`
     override their settings.
   - `checkpointer` enables memory (SqliteSaver in chat.py, InMemorySaver in tests).
+  - `searcher` (query -> list[Document]) enables the web-search gate; None
+    (the default) keeps Stage 2's refusal at the retrieval cap.
 """
 
 from typing import Literal
@@ -74,9 +92,11 @@ from app.graph.nodes.contextualize_question import (
 )
 from app.graph.nodes.generate import make_generate_node
 from app.graph.nodes.grade_documents import Grader, make_grade_documents_node, make_llm_grader
+from app.graph.nodes.propose_web_search import propose_web_search
 from app.graph.nodes.reflect import Critic, make_llm_critic, make_reflect_node
 from app.graph.nodes.retrieve import make_retrieve_node
 from app.graph.nodes.transform_query import make_transform_query_node
+from app.graph.nodes.web_search import Searcher, make_web_search_node
 from app.graph.state import AgentState
 from app.rag.retriever import get_retriever
 
@@ -85,15 +105,23 @@ def route_after_contextualize(state: AgentState) -> Literal["clarify", "retrieve
     return "clarify" if state["clarification"] else "retrieve"
 
 
-def make_route_after_grading(max_retries: int):
-    def route_after_grading(state: AgentState) -> Literal["generate", "transform_query"]:
+def make_route_after_grading(max_retries: int, web_gate: bool):
+    def route_after_grading(
+        state: AgentState,
+    ) -> Literal["generate", "transform_query", "propose_web_search"]:
         if state["documents"]:
             return "generate"
         if state["retrieval_retries"] < max_retries:
             return "transform_query"
-        return "generate"  # cap hit: empty documents -> honest refusal
+        # Cap hit: ask a human about the web — or, with no searcher
+        # configured, go straight to the honest refusal (empty documents).
+        return "propose_web_search" if web_gate else "generate"
 
     return route_after_grading
+
+
+def route_after_gate(state: AgentState) -> Literal["web_search", "generate"]:
+    return "web_search" if state["web_search_approved"] else "generate"
 
 
 def route_after_generate(state: AgentState) -> Literal["reflect", "__end__"]:
@@ -124,7 +152,14 @@ def build_graph(
     max_generation_retries: int | None = None,
     history_turns: int | None = None,
     checkpointer: BaseCheckpointSaver | None = None,
+    searcher: Searcher | None = None,
 ):
+    web_gate = searcher is not None
+    if web_gate and checkpointer is None:
+        raise ValueError(
+            "The web-search gate pauses on interrupt(), which needs a checkpointer: "
+            "pass checkpointer=... (e.g. InMemorySaver() or SqliteSaver) with searcher=..."
+        )
     model = model or ChatOpenAI(model=settings.generation_model, temperature=0)
     grader_model = grader_model or ChatOpenAI(model=settings.grader_model, temperature=0)
     grader = grader or make_llm_grader(grader_model)
@@ -152,15 +187,28 @@ def build_graph(
     )
     builder.add_node("generate", make_generate_node(model, history_turns))
     builder.add_node("reflect", make_reflect_node(critic))
+    if web_gate:
+        builder.add_node("propose_web_search", propose_web_search)
+        builder.add_node("web_search", make_web_search_node(searcher))
 
     builder.add_edge(START, "contextualize_question")
     builder.add_conditional_edges("contextualize_question", route_after_contextualize)
     builder.add_edge("clarify", END)
     builder.add_edge("retrieve", "grade_documents")
+    # Explicit targets: without a searcher, propose_web_search doesn't exist,
+    # and LangGraph would reject the router's Literal naming it.
+    grading_targets = ["generate", "transform_query"]
+    if web_gate:
+        grading_targets.append("propose_web_search")
     builder.add_conditional_edges(
-        "grade_documents", make_route_after_grading(max_retrieval_retries)
+        "grade_documents",
+        make_route_after_grading(max_retrieval_retries, web_gate),
+        grading_targets,
     )
     builder.add_edge("transform_query", "retrieve")  # cycle 1
+    if web_gate:
+        builder.add_conditional_edges("propose_web_search", route_after_gate)
+        builder.add_edge("web_search", "generate")  # NOT back to grading: cap is spent
     builder.add_conditional_edges("generate", route_after_generate)
     builder.add_conditional_edges(
         "reflect", make_route_after_reflect(max_generation_retries)  # cycle 2

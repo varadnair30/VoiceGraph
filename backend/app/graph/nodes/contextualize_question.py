@@ -137,6 +137,7 @@ def make_contextualize_question_node(contextualizer: Contextualizer, history_tur
             "clarification": clarification,
             "answer_critique": "",
             "generation_retries": 0,
+            "web_search_approved": False,
         }
 
     return contextualize_question

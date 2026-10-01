@@ -69,5 +69,12 @@ class Settings(BaseSettings):
     # voice latency budget. Counters terminate, as in Stage 2.
     max_generation_retries: int = Field(default=1, ge=0)
 
+    # Web-search fallback (Stage 4)
+    # Without a key the human gate is OFF: the retrieval cap ends in the
+    # honest refusal, exactly as before (proposing a search that can't run
+    # would be worse than refusing).
+    tavily_api_key: str = ""
+    web_search_max_results: int = Field(default=3, ge=1)
+
 
 settings = Settings()
