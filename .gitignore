@@ -12,6 +12,8 @@ build/
 
 # Local checkpoints / DB files (later stages)
 *.db
+*.db-shm
+*.db-wal
 *.sqlite3
 .qdrant_local/
 

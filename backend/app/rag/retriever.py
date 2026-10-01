@@ -93,3 +93,27 @@ def get_retriever(
     return get_vector_store(client, embeddings).as_retriever(
         search_kwargs={"k": settings.retrieval_k}
     )
+
+
+class LockedRetriever:
+    """A retriever that shares one lock with ingestion, for multi-threaded use.
+
+    The API server answers several threads at once (each graph run's nodes
+    execute on worker threads), while AutoSync may be writing to the same
+    Qdrant client. Embedded (local) mode is an in-process data structure, not
+    a server, so a search during an upsert/delete is unsafe. Every Qdrant
+    access therefore takes `lock`. The query EMBEDDING — an OpenAI network
+    call — happens outside it, so concurrent requests only serialize on the
+    millisecond-scale local search. Server mode doesn't need this, but the
+    lock costs nothing there.
+    """
+
+    def __init__(self, store: QdrantVectorStore, lock, k: int | None = None):
+        self.store = store
+        self.lock = lock
+        self.k = k or settings.retrieval_k
+
+    def invoke(self, query: str):
+        vector = self.store.embeddings.embed_query(query)
+        with self.lock:
+            return self.store.similarity_search_by_vector(vector, k=self.k)

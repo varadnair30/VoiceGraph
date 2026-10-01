@@ -1,4 +1,4 @@
-"""Stage 4 — terminal chat over the agentic RAG graph: memory, reflection, human gate.
+"""Stage 5 — terminal chat over the agentic RAG graph: memory, reflection, human gate.
 
 Run from the repo root:
 
@@ -16,6 +16,8 @@ file was added, edited or deleted. Only new/changed chunks are embedded, and
 deleted files stop appearing in answers immediately (no restart needed).
 
 Each node prints a line as it runs (graph.stream), so you can watch the loop.
+The lines are rendered from the SAME events the API streams (app/api/events.py),
+so the terminal and HTTP clients see identical telemetry.
 
 What to observe:
   1. A clear first question: contextualize_question passes it through (no
@@ -54,9 +56,10 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
+from app.api.events import TurnTelemetry
 from app.config import settings
 from app.graph.build import build_graph
-from app.graph.nodes.web_search import WEB_SOURCE_PREFIX, make_tavily_searcher
+from app.graph.nodes.web_search import make_tavily_searcher
 from app.rag.ingest import AutoSync, EmbeddingModelMismatchError, summarize
 from app.rag.retriever import QdrantConnectionError, get_qdrant_client, get_retriever
 
@@ -107,51 +110,59 @@ def announce(graph, thread_id: str) -> None:
         print(f"[memory] new thread {thread_id}")
 
 
-def run_graph(graph, graph_input, config: dict, question: str = "") -> tuple[dict, dict | None]:
-    """Stream one run (a new question, or a Command resuming a pause),
-    printing each node as it runs. Returns (final state, interrupt payload
-    if the run paused at the web-search gate, else None)."""
-    final, retrieved, pending = {}, 0, None
+def render(event: dict, question: str) -> None:
+    """Print one telemetry event (app/api/events.py) — the same events the
+    API streams, rendered for a terminal."""
+    if event["type"] != "node":
+        return  # tokens aren't streamed here; retraction/unverified show in the summary
+    node = event["node"]
+    if node == "contextualize_question":
+        if event["clarify"]:
+            print("  [contextualize]   unclear — asking back instead of searching")
+        elif event["rewritten"]:
+            print(f'  [contextualize]   follow-up -> "{event["question"]}"')
+    elif node == "retrieve":
+        print(f'  [retrieve]        "{event["query"]}" -> {chunks(event["chunks"])}')
+    elif node == "grade_documents":
+        print(f"  [grade_documents] {event['relevant']}/{event['of']} relevant")
+    elif node == "transform_query":
+        print(
+            f"  [transform_query] retry {event['retry']}/"
+            f'{settings.max_retrieval_retries} -> "{event["query"]}"'
+        )
+    elif node == "propose_web_search":
+        print(f"  [web gate]        {'approved' if event['approved'] else 'declined'}")
+    elif node == "web_search":
+        found = event["results"]
+        print(f"  [web_search]      {found} web result{'' if found == 1 else 's'}")
+    elif node == "generate" and event["regeneration"]:
+        print(
+            f"  [generate]        regenerating with the critique "
+            f"({event['regeneration']}/{settings.max_generation_retries})"
+        )
+    elif node == "reflect":
+        if event["grounded"]:
+            print("  [reflect]         grounded")
+        else:
+            print(f"  [reflect]         NOT grounded: {event['critique']}")
+    else:
+        print(f"  [{node}]")
+
+
+def run_graph(graph, graph_input, config: dict, question: str = "") -> tuple[dict | None, dict | None]:
+    """Stream one run (a new question, or a Command resuming a pause) through
+    the shared TurnTelemetry, printing each event. Returns (final event, or
+    None if paused; the web-search proposal if paused, else None)."""
+    telemetry = TurnTelemetry(question)
+    final, pending = None, None
     for mode, chunk in graph.stream(graph_input, config=config, stream_mode=["updates", "values"]):
-        if mode == "values":
-            final = chunk
-            continue
-        for node, update in chunk.items():
-            if node == "__interrupt__":
-                pending = update[0].value
-            elif node == "contextualize_question":
-                if update["clarification"]:
-                    print("  [contextualize]   unclear — asking back instead of searching")
-                elif update["question"] != question:
-                    print(f'  [contextualize]   follow-up -> "{update["question"]}"')
-            elif node == "retrieve":
-                retrieved = len(update["documents"])
-                print(f'  [retrieve]        "{update["search_query"]}" -> {chunks(retrieved)}')
-            elif node == "grade_documents":
-                print(f"  [grade_documents] {len(update['documents'])}/{retrieved} relevant")
-            elif node == "transform_query":
-                print(
-                    f"  [transform_query] retry {update['retrieval_retries']}/"
-                    f'{settings.max_retrieval_retries} -> "{update["search_query"]}"'
-                )
-            elif node == "propose_web_search":
-                decision = "approved" if update["web_search_approved"] else "declined"
-                print(f"  [web gate]        {decision}")
-            elif node == "web_search":
-                found = len(update["documents"])
-                print(f"  [web_search]      {found} web result{'' if found == 1 else 's'}")
-            elif node == "generate" and "generation_retries" in update:
-                print(
-                    f"  [generate]        regenerating with the critique "
-                    f"({update['generation_retries']}/{settings.max_generation_retries})"
-                )
-            elif node == "reflect":
-                if update["answer_critique"]:
-                    print(f"  [reflect]         NOT grounded: {update['answer_critique']}")
-                else:
-                    print("  [reflect]         grounded")
-            else:
-                print(f"  [{node}]")
+        for event in telemetry.feed(mode, chunk):
+            render(event, question)
+            if event["type"] == "interrupt":
+                pending = event["proposal"]
+    for event in telemetry.finish():
+        if event["type"] == "final":
+            final = event
     return final, pending
 
 
@@ -173,35 +184,34 @@ def ask_human(proposal: dict) -> bool:
         print("  Please answer y or n (or 'exit').")
 
 
-def complete(graph, config: dict, result: dict, pending: dict | None, question: str = "") -> dict:
+def complete(graph, config: dict, final: dict | None, pending: dict | None, question: str = "") -> dict:
     """Answer web-search proposals until the run finishes. Each answer is
     sent as Command(resume=...) on the same thread — the gate node re-runs
     and interrupt() returns the answer instead of pausing."""
     while pending is not None:
         approved = ask_human(pending)
-        result, pending = run_graph(graph, Command(resume=approved), config, question)
-    return result
+        final, pending = run_graph(graph, Command(resume=approved), config, question)
+    return final
 
 
-def report(result: dict, question: str) -> None:
-    print(f"\nGraph: {result['messages'][-1].content}")
-    if result["clarification"]:
+def report(final: dict, question: str) -> None:
+    """The one-line summary under each answer, from the `final` event."""
+    print(f"\nGraph: {final['answer']}")
+    if final["clarification"]:
         print("  (asked for clarification — nothing searched)")
         return
-    details = [f"retries: {result['retrieval_retries']}"]
-    sources = sorted({doc.metadata.get("source", "?") for doc in result["documents"]})
-    from_web = any(source.startswith(WEB_SOURCE_PREFIX) for source in sources)
-    if from_web:
+    details = [f"retries: {final['retrieval_retries']}"]
+    if final["from_web"]:
         # The web search used the approved question, not the last doc rewrite.
-        details.append(f'web search: "{result["question"]}"')
-    elif result["search_query"] != question:
-        details.append(f'searched: "{result["search_query"]}"')
-    if sources:
-        label = "web result" if from_web else "relevant chunk"
-        count = chunks(len(result["documents"])).replace(" chunk", f" {label}")
-        details.append(f"{count} from: {', '.join(sources)}")
-        regenerations = result["generation_retries"]
-        if result["answer_critique"]:
+        details.append(f'web search: "{final["question"]}"')
+    elif final["search_query"] != question:
+        details.append(f'searched: "{final["search_query"]}"')
+    if final["sources"]:
+        label = "web result" if final["from_web"] else "relevant chunk"
+        count = chunks(final["chunks"]).replace(" chunk", f" {label}")
+        details.append(f"{count} from: {', '.join(final['sources'])}")
+        regenerations = final["generation_retries"]
+        if final["grounded"] is False:
             details.append(f"UNVERIFIED: still not grounded after {regenerations} regeneration(s)")
         elif regenerations:
             details.append(f"grounded after {regenerations} regeneration(s)")
@@ -222,8 +232,8 @@ def resume_pending(graph, thread_id: str) -> None:
         return
     proposal = snapshot.interrupts[0].value
     print(f'[memory] this conversation is paused at the web-search gate for: "{proposal["question"]}"')
-    result = complete(graph, config, {}, proposal, proposal["question"])
-    report(result, proposal["question"])
+    final = complete(graph, config, None, proposal, proposal["question"])
+    report(final, proposal["question"])
 
 
 def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
@@ -253,7 +263,7 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
         print("[memory] no saved conversations yet — starting a new one")
     thread_id = thread_id or new_thread_id()
 
-    print("VoiceGraph — Stage 4: agentic RAG with memory, reflection and a human web-search gate "
+    print("VoiceGraph — Stage 5: agentic RAG with memory, reflection and a human web-search gate "
           "('/new' = fresh conversation, 'exit' to quit)")
     announce(graph, thread_id)
     try:
@@ -274,10 +284,10 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
                 stats = sync()
                 if stats and (stats["added"] or stats["removed"]):
                     print(f"[sync] data/ changed — {summarize(stats)}")
-                result, pending = run_graph(
+                final, pending = run_graph(
                     graph, {"messages": [HumanMessage(content=question)]}, config, question
                 )
-                result = complete(graph, config, result, pending, question)
+                final = complete(graph, config, final, pending, question)
             except LeftPending:
                 raise
             except Exception as exc:  # noqa: BLE001 — CLI guardrail
@@ -285,7 +295,7 @@ def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
                 if hint := error_hint(exc):
                     print(hint)
                 continue
-            report(result, question)
+            report(final, question)
     except LeftPending:
         print("\n[memory] left the web-search proposal pending — it's saved in the checkpoint.")
 

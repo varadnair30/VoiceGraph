@@ -8,8 +8,9 @@ back with citations.
 
 > Built to learn LangGraph properly, node by node — cycles, reflection,
 > checkpointed multi-turn memory, `interrupt()` gates, and streaming node
-> telemetry — on top of a latency-engineered voice pipeline (raw Deepgram +
-> ElevenLabs, no voice-platform middleman).
+> telemetry — on top of a latency-engineered voice pipeline (raw Deepgram
+> Flux speech-to-text and text-to-speech, Indian-English voices available —
+> no voice-platform middleman).
 
 ## Architecture (target)
 
@@ -17,7 +18,7 @@ back with citations.
 🎤 voice in                                          🔊 voice out
     │                                                      ▲
     ▼                                                      │
-Deepgram STT ──► ┌──────────── LangGraph ──────────────────────┐ ──► ElevenLabs TTS
+Deepgram Flux STT ► ┌──────────── LangGraph ───────────────────┐ ──► Deepgram Flux TTS
                  │  retrieve ──► grade_documents               │
                  │     ▲              │                        │
                  │     │        relevant? ──no──► transform_query (cycle 1, capped)
@@ -39,7 +40,7 @@ Deepgram STT ──► ┌──────────── LangGraph ──�
 have a ~1–2s silence budget, but a cyclic agent graph makes the number of
 LLM calls per utterance variable (2 on a clean hit, 4–6 on a retry path).
 The mitigation design: sentence-level streaming from `generate` straight
-into ElevenLabs websocket TTS, pre-baked filler audio when the graph enters
+into Deepgram Flux websocket TTS, pre-baked filler audio when the graph enters
 a retry cycle, and a per-request time budget with graceful degradation to
 text. Fallbacks degrade **by decision inside the graph** (visible as edges
 in LangSmith traces) and **by detection at the infrastructure layer**.
@@ -54,8 +55,8 @@ in LangSmith traces) and **by detection at the infrastructure layer**.
 | 3a | SqliteSaver + `thread_id`; `contextualize_question` for follow-ups + clarify gate (asks back on vague questions) | Checkpointers, threads, per-turn state | ✅ |
 | 3b | `reflect` node (answer critic, critique-informed capped regeneration) | Reflection — the second cycle | ✅ |
 | 4 | `interrupt()` human gate → Tavily web search (survives process restarts) | Durable human-in-the-loop (`interrupt()` + `Command`) | ✅ |
-| 5 | FastAPI `/chat` + `astream_events` → SSE | Streaming, async invocation | ⬜ |
-| 6 | Deepgram streaming STT + sentence-streamed ElevenLabs TTS + filler audio | I/O-agnostic graph; latency engineering | ⬜ |
+| 5 | FastAPI `/chat` + `astream` → SSE (node telemetry, `generate`-only tokens, retract/unverified, timings) | Streaming, async invocation | ✅ |
+| 6 | Deepgram Flux streaming STT (turn detection) + sentence-streamed Flux TTS + filler audio | I/O-agnostic graph; latency engineering | ⬜ |
 | 7 | React UI (mic, transcript, live node status, threads) | Consuming the event stream | ⬜ |
 | 8 | Postgres, golden eval set, Docker, deploy | Eval-driven regression safety | ⬜ |
 
@@ -76,7 +77,47 @@ uv run python backend/scripts/chat.py       # terminal RAG chat with citations (
 uv run python backend/scripts/chat.py --last            # resume the most recent conversation
 uv run python backend/scripts/chat.py --thread <id>     # resume a specific one (/new inside chat starts fresh)
 uv run python backend/scripts/ingest.py --reset   # wipe the collection and re-embed from scratch
+
+# Stage 5: HTTP API (FastAPI + Server-Sent Events) on 127.0.0.1:8000
+uv run python backend/scripts/serve.py
 ```
+
+## API (Stage 5)
+
+| Endpoint | |
+|---|---|
+| `POST /chat` `{question, thread_id?}` | SSE stream of one turn |
+| `POST /threads/{id}/resume` `{approved: bool}` | SSE stream of the rest of a turn paused at the web-search gate |
+| `GET /threads/{id}` | history, `pending` gate proposal (re-render after a reload), `last` answer, `running` |
+| `GET /health` | |
+
+Every stream starts with `{"type": "thread", "thread_id"}` — that's how a
+client learns the id of a thread `POST /chat` just created. Then: `node`
+(one per node run), `token` (answer text from `generate` only), and either
+`interrupt` (paused at the gate — the stream ends) or `final` (the
+authoritative answer, with `grounded` true/false/null and per-node
+`timings` + `time_to_first_token`). If reflect rejects a streamed answer,
+`answer_retracted` means a correction follows; `unverified` means the
+answer stands but the critic didn't accept it. Event reference:
+`backend/app/api/events.py`.
+
+```bash
+curl -N -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
+     -d '{"question": "what is a conditional edge?"}'
+```
+
+> **A disconnected client does NOT cancel its run.** Runs are background
+> tasks; the HTTP response only reads their events. Close the tab mid-answer
+> and the graph still finishes and is checkpointed — `GET /threads/{id}`
+> returns the answer. One run per thread at a time (`409 thread_busy`);
+> different threads run in parallel. Errors are
+> `{"detail": {"code", "message"}}` — codes: `thread_not_found` (404),
+> `thread_busy`, `nothing_to_resume`, `pending_web_search` (409).
+>
+> Localhost only by default (`API_HOST`): there's no auth yet, and every
+> request spends API credit. In embedded Qdrant mode the server holds the
+> storage lock, so stop it before running `chat.py`/`ingest.py` (or use
+> `QDRANT_MODE=server`).
 
 > **Incremental sync:** the collection mirrors `data/`. Each chunk's ID is a
 > fingerprint of its content, so re-running embeds only what's new or edited,
@@ -105,7 +146,8 @@ backend/
 │   │   ├── build.py     # wiring + (later) checkpointer
 │   │   └── nodes/       # ONE file per node
 │   ├── rag/             # ingestion + Qdrant (Stage 1)
-│   └── voice/           # Deepgram / ElevenLabs (Stage 6)
+│   ├── api/             # FastAPI + SSE, shared event formatter (Stage 5)
+│   └── voice/           # Deepgram Flux STT/TTS (Stage 6)
 ├── scripts/             # terminal entrypoints per stage
 └── tests/               # offline, mocked
 ```

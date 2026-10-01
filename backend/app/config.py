@@ -76,5 +76,11 @@ class Settings(BaseSettings):
     tavily_api_key: str = ""
     web_search_max_results: int = Field(default=3, ge=1)
 
+    # API server (Stage 5)
+    # Localhost by default: there's no auth yet, and every request spends
+    # OpenAI/Tavily credit. Exposing it is a deliberate env change (Stage 8).
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
+
 
 settings = Settings()
