@@ -21,6 +21,13 @@ from dotenv import load_dotenv
 
 load_dotenv()  # before app imports, so LangSmith env vars apply
 
+import warnings
+
+# LangGraph's "messages" stream re-serializes structured-output LLM replies
+# (grader/critic verdicts) and pydantic warns about the `parsed` field. The
+# values are correct; the warning is noise on a live voice/console session.
+warnings.filterwarnings("ignore", message="Pydantic serializer warnings")
+
 import uvicorn
 
 from app.config import settings

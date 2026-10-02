@@ -53,6 +53,15 @@ def _supported_files(data_dir: str | Path) -> list[Path]:
     ]
 
 
+def document_names(data_dir: str | Path | None = None) -> list[str]:
+    """The supported files currently in data/ (names only) — what "this
+    document" can refer to. Empty if the folder doesn't exist."""
+    try:
+        return [path.name for path in _supported_files(data_dir or settings.data_dir)]
+    except FileNotFoundError:
+        return []
+
+
 def parse_files(data_dir: str | Path, parser: DocumentParser) -> list[ParsedFile]:
     return [parser.parse(path) for path in _supported_files(data_dir)]
 

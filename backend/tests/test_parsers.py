@@ -483,3 +483,15 @@ def test_a_client_error_is_not_retryable():
 def test_the_dashboard_url_is_accepted_as_shown():
     parser = UnstructuredParser("key", server_url="https://transform.unstructured.io/api/v2")
     assert parser.client._server_url == "https://transform.unstructured.io"
+
+
+def test_cloud_parsing_prints_progress_per_batch(tmp_path):
+    """Seen live: a 19-page PDF parsed silently for a minute after startup,
+    which looked like a hang."""
+    lines = []
+    parser = DocumentParser(cache_dir=tmp_path / "cache", cloud=FakeCloud(), pdf_batch_pages=2, log=lines.append)
+    parser.parse(text_pdf(tmp_path / "long.pdf", pages=("one", "two", "three"), table=False))
+
+    assert lines[0] == "[parse] long.pdf: pages 1–2 of 3 → Unstructured…"
+    assert lines[1].startswith("[parse] long.pdf: pages 1–2 done (")
+    assert lines[2] == "[parse] long.pdf: pages 3–3 of 3 → Unstructured…"

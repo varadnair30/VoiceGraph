@@ -35,6 +35,13 @@ Stage 4: `web_search_approved` — the human's answer at the web-search gate
          (`propose_web_search`, an interrupt()). True only on explicit
          approval. Reset per turn by `contextualize_question`, so one
          approval never carries over to the next question. No reducer.
+Stage 6: `small_talk` — this turn is thanks / "okay, got it" / a greeting:
+         nothing to search. `clarification` then holds the short reply,
+         and the turn takes the clarify path. Written every turn by
+         `contextualize_question`. No reducer.
+         `web_search_approved` can now also start True: a question that
+         itself asks for the web ("...search the web for X") is the
+         approval. The documents are still searched first.
 
 This file grows ONE field at a time as stages land, so its git history
 tells the story of how the graph evolved.
@@ -67,3 +74,4 @@ class AgentState(TypedDict):
     answer_critique: NotRequired[str]
     generation_retries: NotRequired[int]
     web_search_approved: NotRequired[bool]
+    small_talk: NotRequired[bool]

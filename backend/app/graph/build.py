@@ -103,6 +103,7 @@ from app.graph.nodes.transform_query import make_transform_query_node
 from app.graph.nodes.web_search import Searcher, make_web_search_node
 from app.graph.state import AgentState
 from app.rag.corpus import CorpusStore
+from app.rag.ingest import document_names
 from app.rag.retriever import get_retriever
 
 
@@ -169,7 +170,7 @@ def build_graph(
     model = model or ChatOpenAI(model=settings.generation_model, temperature=0)
     grader_model = grader_model or ChatOpenAI(model=settings.grader_model, temperature=0)
     grader = grader or make_llm_grader(grader_model)
-    contextualizer = contextualizer or make_llm_contextualizer(grader_model)
+    contextualizer = contextualizer or make_llm_contextualizer(grader_model, document_names)
     critic = critic or make_llm_critic(grader_model)
     retriever = retriever or get_retriever()
     if max_retrieval_retries is None:
@@ -191,7 +192,7 @@ def build_graph(
         "transform_query",
         make_transform_query_node(grader_model, corpus_description or CorpusStore().current),
     )
-    builder.add_node("generate", make_generate_node(model, history_turns))
+    builder.add_node("generate", make_generate_node(model))
     builder.add_node("reflect", make_reflect_node(critic))
     if web_gate:
         builder.add_node("propose_web_search", propose_web_search)

@@ -121,8 +121,12 @@ def render(event: dict, question: str) -> None:
     if node == "contextualize_question":
         if event["clarify"]:
             print("  [contextualize]   unclear — asking back instead of searching")
+        elif event["small_talk"]:
+            print("  [contextualize]   small talk — replying without a search")
         elif event["rewritten"]:
             print(f'  [contextualize]   follow-up -> "{event["question"]}"')
+        if event["web_requested"]:
+            print("  [contextualize]   you asked for the web: documents first, then the web without asking")
     elif node == "retrieve":
         print(f'  [retrieve]        "{event["query"]}" -> {chunks(event["chunks"])}')
     elif node == "grade_documents":

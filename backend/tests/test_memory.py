@@ -110,18 +110,21 @@ def contents(messages: list[BaseMessage]) -> list[str]:
 
 
 def test_second_turn_sees_the_first_exchange():
-    graph, _, answer_model = make_graph(
-        InMemorySaver(), standalones=["what is a conditional edge used for?"]
-    )
+    contextualizer = StubContextualizer(["what is a conditional edge used for?"])
+    graph, _, answer_model = make_graph(InMemorySaver(), contextualizer=contextualizer)
     ask(graph, "t1", "what is a conditional edge?")
     final = ask(graph, "t1", "what is it used for?")
 
     assert contents(final["messages"]) == [
         "what is a conditional edge?", "answer 1", "what is it used for?", "answer 2",
     ]
-    second_call = contents(answer_model.calls[1])
-    assert "what is a conditional edge?" in second_call
-    assert "answer 1" in second_call
+    # The follow-up is resolved WITH the history...
+    assert contextualizer.calls == [("what is it used for?", ["what is a conditional edge?", "answer 1"])]
+    # ...and answered WITHOUT it: generate gets only the standalone question
+    # (live, history made it answer the previous turn's question).
+    second_call = answer_model.calls[1]
+    assert [m.type for m in second_call] == ["system", "human"]
+    assert "answer 1" not in contents(second_call)[-1]
 
 
 def test_first_turn_makes_no_contextualize_call():
@@ -199,17 +202,14 @@ def test_threads_are_isolated():
     assert "what is a checkpointer?" in bob_call[-1].content
 
 
-def test_generate_sees_only_the_last_n_exchanges():
-    graph, _, answer_model = make_graph(
-        InMemorySaver(), history_turns=1, standalones=["question 2", "question 3"]
-    )
+def test_the_rewriter_sees_only_the_last_n_exchanges():
+    contextualizer = StubContextualizer(["question 2", "question 3"])
+    graph, _, _ = make_graph(InMemorySaver(), history_turns=1, contextualizer=contextualizer)
     ask(graph, "t1", "question 1")
     ask(graph, "t1", "question 2")
     ask(graph, "t1", "question 3")
 
-    third_call = contents(answer_model.calls[2])
-    assert "question 2" in third_call and "answer 2" in third_call
-    assert "question 1" not in third_call and "answer 1" not in third_call
+    assert contextualizer.calls[-1] == ("question 3", ["question 2", "answer 2"])
 
 
 def test_conversation_survives_a_restart(tmp_path):
@@ -221,9 +221,8 @@ def test_conversation_survives_a_restart(tmp_path):
     conn.close()  # "process exits"
 
     conn = sqlite3.connect(db, check_same_thread=False)
-    graph, _, answer_model = make_graph(
-        SqliteSaver(conn), standalones=["what is a conditional edge used for?"]
-    )
+    contextualizer = StubContextualizer(["what is a conditional edge used for?"])
+    graph, _, _ = make_graph(SqliteSaver(conn), contextualizer=contextualizer)
     config = {"configurable": {"thread_id": "t1"}}
     restored = graph.get_state(config).values
     final = ask(graph, "t1", "what is it used for?")
@@ -233,4 +232,4 @@ def test_conversation_survives_a_restart(tmp_path):
     assert restored["documents"] == DOCS
     assert all(isinstance(doc, Document) for doc in restored["documents"])
     assert contents(final["messages"])[:2] == ["what is a conditional edge?", "answer 1"]
-    assert "answer 1" in contents(answer_model.calls[0])
+    assert contextualizer.calls[0][1] == ["what is a conditional edge?", "answer 1"]

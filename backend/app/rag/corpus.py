@@ -155,6 +155,7 @@ class CorpusStore:
         max_chars: int | None = None,
         override: str | None = None,
         clock=time.time,
+        log=None,
     ):
         self.path = Path(path or settings.corpus_file)
         self.describer = describer
@@ -162,6 +163,7 @@ class CorpusStore:
         self.max_chars = max_chars or settings.corpus_max_chars
         self.override = settings.corpus_description if override is None else override
         self.clock = clock
+        self.log = log or (lambda line: None)
         self._lock = threading.Lock()
         self._cached: tuple[int, str] | None = None  # (file mtime, assembled description)
 
@@ -199,6 +201,7 @@ class CorpusStore:
                 entry = documents.get(parsed.source, {})
                 if entry.get("digest") == parsed.digest and not entry.get("stale"):
                     continue
+                self.log(f"[corpus] describing {parsed.source}…")
                 entry = self._describe(parsed, entry.get("user_description"))
                 documents[parsed.source] = entry
                 if entry["fits"] is False:
@@ -288,4 +291,6 @@ def default_corpus_store() -> CorpusStore:
     from langchain_openai import ChatOpenAI
 
     model = ChatOpenAI(model=settings.grader_model, temperature=0)
-    return CorpusStore(describer=make_llm_describer(model), condenser=make_llm_condenser(model))
+    return CorpusStore(
+        describer=make_llm_describer(model), condenser=make_llm_condenser(model), log=print
+    )

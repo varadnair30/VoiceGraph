@@ -71,8 +71,12 @@ class DocumentParser:
         ocr_dpi: int = 200,
         sleep=time.sleep,
         clock=time.time,
+        log=None,
     ):
         self.cache_dir = Path(cache_dir) if cache_dir else None
+        # Progress lines for slow work (cloud parsing can take minutes for a
+        # long PDF) — a silent minute after startup looks like a hang.
+        self.log = log or (lambda line: None)
         self.cloud = cloud
         self.ocr = ocr
         self.max_retries = max_retries
@@ -139,18 +143,23 @@ class DocumentParser:
 
     def _cloud_pages(self, path, suffix, digest, pages: dict[int, ParsedPage]):
         if suffix != ".pdf":
+            self.log(f"[parse] {path.name}: sending to Unstructured…")
+            started = time.monotonic()
             try:
                 fresh = self._with_retries(lambda: self.cloud.parse(path))
             except CloudAuthError:
                 raise
             except ParseError as exc:
                 return pages, str(exc)
+            self.log(f"[parse] {path.name}: done ({time.monotonic() - started:.0f}s)")
             return {page.page: page for page in fresh}, None
 
         total = count_pdf_pages(path)
         todo = [n for n in range(1, total + 1) if n not in pages or pages[n].quality != "full"]
         for batch in _batches(todo, self.pdf_batch_pages):
             page_range = (batch[0], batch[-1])
+            self.log(f"[parse] {path.name}: pages {page_range[0]}–{page_range[1]} of {total} → Unstructured…")
+            started = time.monotonic()
             try:
                 fresh = self._with_retries(lambda: self.cloud.parse(path, page_range=page_range))
             except CloudAuthError:
@@ -158,6 +167,7 @@ class DocumentParser:
             except ParseError as exc:
                 return pages, str(exc)
             pages.update({page.page: page for page in fresh if page_range[0] <= page.page <= page_range[1]})
+            self.log(f"[parse] {path.name}: pages {page_range[0]}–{page_range[1]} done ({time.monotonic() - started:.0f}s)")
             self._save(digest, path.name, pages)  # progress survives a failure on the next batch
         return pages, None
 
@@ -245,6 +255,7 @@ def default_document_parser() -> DocumentParser:
         cache_dir=settings.parse_cache_dir,
         cloud=cloud,
         ocr=RapidOcrEngine(),
+        log=print,
         max_retries=settings.parse_max_retries,
         retry_interval_s=settings.parse_retry_minutes * 60,
         ocr_dpi=settings.ocr_dpi,

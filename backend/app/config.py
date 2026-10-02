@@ -87,6 +87,22 @@ class Settings(BaseSettings):
     tavily_api_key: str = ""
     web_search_max_results: int = Field(default=3, ge=1)
 
+    # Voice (Stage 6) — Deepgram Flux for both directions; see app/voice/
+    deepgram_api_key: str = ""
+    voice_stt_model: str = "flux-general-en"  # any English accent, Indian included
+    voice_tts_model: str = "flux-meena-en"  # Indian-English voice (also: naveen, priya)
+    # verified: speak only answers reflect accepted (spoken audio can't be
+    # unsaid); streaming: speak sentences as they're generated, correct aloud
+    # if reflect rejects. Compare them with the per-turn latency report.
+    voice_speak_mode: Literal["verified", "streaming"] = "verified"
+    # Interrupt VoiceGraph by talking over it. Needs HEADPHONES — otherwise the
+    # mic hears the speaker and VoiceGraph interrupts itself.
+    voice_barge_in: bool = False
+    voice_eot_threshold: float = Field(default=0.8, ge=0.5, le=1.0)  # Flux end-of-turn confidence (0.7 cut users off mid-pause)
+    voice_eot_timeout_ms: int = Field(default=5000, ge=500, le=60000)  # silence that forces end of turn
+    voice_filler_delay_ms: int = Field(default=3000, ge=0)  # silence before a later-turn filler
+    voice_fillers_dir: str = ".voicegraph/fillers"
+
     # API server (Stage 5)
     # Localhost by default: there's no auth yet, and every request spends
     # OpenAI/Tavily credit. Exposing it is a deliberate env change (Stage 8).

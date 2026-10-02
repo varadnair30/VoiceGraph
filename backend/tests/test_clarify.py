@@ -13,7 +13,12 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from app.graph.build import build_graph
 from app.graph.nodes.reflect import Reflection
-from app.graph.nodes.contextualize_question import Contextualized, might_be_vague
+from app.graph.nodes.contextualize_question import (
+    Contextualized,
+    contextualize_messages,
+    asks_for_web,
+    might_be_vague,
+)
 
 DOCS = [
     Document(
@@ -106,8 +111,8 @@ def test_clear_opener_without_references_makes_no_contextualize_call():
     assert retriever.seen_queries == ["what is a checkpointer?"]
 
 
-def test_heuristic_false_positive_is_checked_and_passes_through():
-    question = "what is a node that routes to another node?"  # "that" trips the filter
+def test_a_flagged_but_clear_question_is_checked_and_passes_through():
+    question = "what does this document say about notice?"  # "this" trips the filter
     contextualizer = ScriptedContextualizer(clear(question))
     graph, retriever = make_graph(contextualizer)
     final, path = run(graph, question)
@@ -163,7 +168,12 @@ def test_clarify_turn_does_not_report_the_previous_turns_documents():
         ("explain that", True),
         ("what are they?", True),
         ("what about the other one?", True),
-        ("what is a node that routes?", True),  # false positive by design: the LLM decides
+        ("what does this offer letter say?", True),  # checked; the LLM sees document names
+        ("is that true?", True),  # "that" near the start: a reference
+        ("what about that?", True),  # "that" at the end: a reference
+        ("what is a node that routes?", False),  # "that" as grammar: not checked at all
+        ("what is the clause that covers notice?", False),
+        ("how does that work?", True),
         ("what is a checkpointer?", False),
         ("Hello, VoiceGraph!", False),
         ("is Italy in Europe?", False),  # word boundaries: "It" inside "Italy" doesn't count
@@ -171,3 +181,108 @@ def test_clarify_turn_does_not_report_the_previous_turns_documents():
 )
 def test_vagueness_prefilter(question, flagged):
     assert might_be_vague(question) is flagged
+
+
+def test_the_clarity_check_sees_the_document_names():
+    """Live: "what company issued this offer letter?" got "which offer letter?"
+    because the check couldn't see that exactly one offer letter is loaded."""
+    messages = contextualize_messages("what company issued this offer letter?", [], ["offer_2024.pdf"])
+    assert "The user's documents: offer_2024.pdf" in messages[-1].content
+    empty = contextualize_messages("q", [], [])
+    assert "The user's documents: (none)" in empty[-1].content
+
+
+def test_an_unclear_verdict_without_a_vague_reference_is_overruled():
+    """Live: "who works in Chennai?" mid-conversation was asked back. With no
+    vague reference in the question, it goes to search as asked."""
+    contextualizer = ScriptedContextualizer(unclear("What do you mean by that?"))
+    graph, retriever = make_graph(contextualizer, InMemorySaver())
+    final, path = run(graph, "who works in Chennai?", thread_id="t1")
+
+    assert "clarify" not in path
+    assert retriever.seen_queries == ["who works in Chennai?"]
+
+
+def test_file_names_never_reach_the_search_or_the_answer():
+    """Live: a rewrite inserted "acme_policy.pdf"; it stuck to the next
+    follow-up (wrong document searched) and was read aloud."""
+    contextualizer = ScriptedContextualizer(clear("What plans are listed in the acme_policy.pdf document?"))
+    graph, retriever = make_graph(contextualizer)
+    final, _ = run(graph, "what plans are listed in this policy document?")
+
+    assert retriever.seen_queries == ["What plans are listed in the acme policy document?"]
+    assert final["question"] == "What plans are listed in the acme policy document?"
+
+
+def small_talk(reply: str = "You're welcome!") -> Contextualized:
+    return Contextualized(is_small_talk=True, reply=reply, is_clear=True)
+
+
+def test_small_talk_gets_a_short_reply_and_no_search():
+    """Live: "Okay. Got it." was asked "what would you like to know more about?"."""
+    contextualizer = ScriptedContextualizer(small_talk("Glad that helped!"))  # turn 1 makes no call
+    graph, retriever = make_graph(contextualizer, InMemorySaver())
+    run(graph, "what is a checkpointer?", thread_id="t1")
+    final, path = run(graph, "Okay. Got it. Thanks.", thread_id="t1")
+
+    assert path == ["contextualize_question", "clarify"]
+    assert retriever.seen_queries == ["what is a checkpointer?"]
+    assert final["messages"][-1].content == "Glad that helped!"
+    assert final["small_talk"] is True
+
+
+def test_thanks_as_a_first_message_is_checked_too():
+    contextualizer = ScriptedContextualizer(small_talk())
+    graph, retriever = make_graph(contextualizer)
+    final, path = run(graph, "thanks a lot")
+
+    assert len(contextualizer.calls) == 1 and retriever.seen_queries == []
+
+
+@pytest.mark.parametrize(
+    "question",
+    ["okay, so what is the notice period?", "thanks, now tell me about the bonus", "great. explain clause 4"],
+)
+def test_a_small_talk_verdict_never_swallows_a_question(question):
+    """GUARD: a question word or "?" means search, whatever the model says."""
+    contextualizer = ScriptedContextualizer(small_talk())
+    graph, retriever = make_graph(contextualizer, InMemorySaver())
+    final, path = run(graph, question, thread_id="t1")
+
+    assert "clarify" not in path and retriever.seen_queries == [question]
+    assert final["small_talk"] is False
+
+
+@pytest.mark.parametrize(
+    ("question", "asks"),
+    [
+        ("can you search the web if I do not accept the offer?", True),
+        ("search online for the notice period rules", True),
+        ("look it up online", True),
+        ("check on the internet what Xcelerate is", True),
+        ("google it", True),
+        ("check if online payments are allowed", False),
+        ("what does the letter say about internet use?", False),
+        ("what is the web search gate?", False),
+    ],
+)
+def test_explicit_web_requests_are_recognised(question, asks):
+    assert asks_for_web(question) is asks
+
+
+def test_asking_for_the_web_pre_approves_it_and_the_request_is_not_searched():
+    contextualizer = ScriptedContextualizer(clear("What happens if I do not accept the offer?"))
+    graph, retriever = make_graph(contextualizer)
+    final, _ = run(graph, "can you search the web what happens if I do not accept the offer")
+
+    assert final["web_search_approved"] is True
+    assert retriever.seen_queries == ["What happens if I do not accept the offer?"]  # documents first
+
+
+def test_web_approval_still_resets_on_the_next_question():
+    contextualizer = ScriptedContextualizer(clear("What is X?"), clear("What is Y?"))
+    graph, _ = make_graph(contextualizer, InMemorySaver())
+    run(graph, "search the web for what X is", thread_id="t1")
+    final, _ = run(graph, "and what is Y?", thread_id="t1")
+
+    assert final["web_search_approved"] is False

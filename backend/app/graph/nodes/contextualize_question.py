@@ -39,6 +39,42 @@ Prompt lessons from live probes (gpt-4o-mini, 10 cases, 2 runs each):
     on the cautious side — "what stops it from going round and round
     forever?" as a FIRST message gets "what do you mean by 'it'?" rather
     than a guess. Accepted trade-off: asking back beats a wrong answer.
+
+Stage 6 (first real voice session) found two over-triggers, both fixed by
+giving the check the user's DOCUMENT NAMES (names only — descriptions made it
+invent subjects) and two explicit rules (probe: 10 cases x 2 runs):
+  - "what company issued THIS OFFER LETTER?" asked "which offer letter?" with
+    exactly one document loaded -> references to the documents are clear.
+  - "which components make up the FBA?" asked "what is FBA?" — an unfamiliar
+    acronym is not a missing referent; the document defines it -> search.
+  Result 18/20, bare "it"/"that"/"they" still asked back. The remaining miss
+  ("what is a node THAT routes...?" -> "what do you mean by node?") is
+  avoided upstream: the word filter now flags "that" only where it can be a
+  reference — near the start ("is that...", "explain that") or at the end
+  ("what about that?") — not as grammar ("a node that routes").
+  Live voice re-check, then two more issues with names in the prompt: the
+  rewrite started INSERTING file names ("...in the acme_policy.pdf
+  document?") — and the next follow-up inherited that file, so a warranty
+  question was searched in the wrong document — and "who works in Chennai?"
+  mid-conversation was asked back. Prompt rules fixed the inheritance; two
+  CODE guards make the rest deterministic instead of hoping gpt-4o-mini
+  complies: file names are stripped from rewrites (plain_filenames), and an
+  "unclear" verdict is overruled when the question contains no vague
+  reference at all (it/this/they/"the second one"...).
+
+Stage 6, third live session — two more jobs for the same call:
+  4. SMALL TALK. "Okay. Got it." was asked "what would you like to know more
+     about?", "That will be all. Thank you." got "what do you mean by 'that
+     will be all'?". Thanks, acknowledgements and greetings now get a short
+     reply (in `clarification`, so the turn takes the clarify path: no
+     search). GUARD: only a short message that asks nothing can be small
+     talk — a model verdict on anything longer, or with a question word or
+     "?", is ignored, so a real question is never swallowed.
+  5. EXPLICIT WEB REQUESTS. "Can you search the web if I don't accept the
+     offer?" is approval in the user's own words (WEB_REQUEST, read from
+     the question, not the model): `web_search_approved` starts True, the
+     rewrite drops the request, the documents are searched first, and the
+     gate passes straight to the web if they don't answer it.
 """
 
 import re
@@ -54,31 +90,76 @@ from app.graph.state import AgentState
 # References that are meaningless without context. A cheap pre-filter only:
 # a match means "ask the model", not "unclear".
 VAGUE_REFERENCE = re.compile(
-    r"\b(it|its|this|that|these|those|they|them|the other one|the thing)\b", re.IGNORECASE
+    r"\b(it|its|this|these|those|they|them|the thing"
+    r"|the (?:other|first|second|third|last|next|previous|same) one)\b",
+    re.IGNORECASE,
+)
+# "that" only where it can be a REFERENCE: within the first three words ("is
+# that true?", "explain that") or at the end ("what about that?") — not as
+# grammar joining a description to a noun ("a node that routes").
+BARE_THAT = re.compile(r"^\W*(?:\w+\W+){0,2}that\b|\bthat\W*$", re.IGNORECASE)
+# The user asking for the web in so many words — the approval is THEIRS.
+# Narrow on purpose: "check if online payments are allowed" is not one.
+WEB_REQUEST = re.compile(
+    r"\b(?:search|check|look)\s+(?:it\s+)?(?:up\s+)?(?:on\s+|in\s+)?(?:the\s+)?(?:web|internet|online)\b"
+    r"|\bgoogle\s+(?:it|that|this|for)\b",
+    re.IGNORECASE,
+)
+SMALL_TALK_WORDS = re.compile(
+    r"\b(?:thanks|thank|okay|ok|got it|great|cool|perfect|awesome|nice|alright|hi|hello|hey|cheers)\b",
+    re.IGNORECASE,
+)
+_ASKS_SOMETHING = re.compile(
+    r"\b(?:what|how|why|when|where|who|whom|which|whose|explain|tell|summari[sz]e|describe|list"
+    r"|define|compare|show|find|search|check)\b",
+    re.IGNORECASE,
 )
 
 CONTEXTUALIZE_PROMPT = (
-    "You prepare a user's question for a document search.\n"
-    "1. First decide whether it is clear what the question asks about. It is NOT "
-    "clear when its subject can't be identified from the question itself or the "
-    "earlier conversation — e.g. 'how does it work?' as the first message, or "
-    "'which one is better?' when nothing was compared. Never guess a subject the "
-    "user didn't mention. A pronoun is fine when the rest of the question makes "
-    "the subject clear (e.g. 'why does it keep retrying the search?').\n"
+    "You prepare a user's question for a search over the user's own documents.\n"
+    "0. First: is the message only small talk — thanks, an acknowledgement ('okay, "
+    "got it'), a greeting — asking for nothing? If so, set is_small_talk and write "
+    "a short, friendly one-sentence reply suitable to be read aloud; skip the steps "
+    "below. A message that asks anything at all is NOT small talk.\n"
+    "1. Decide whether it is clear WHAT the question asks about. 'Unclear' means "
+    "ONLY that its subject can't be identified: a bare 'it', 'that', 'they' or 'the "
+    "other one' with nothing in the question, the conversation or the document names "
+    "it could point to — e.g. 'how does it work?' as the first message, or 'which one "
+    "is better?' when nothing was compared. Never guess such a subject.\n"
+    "   These are all CLEAR:\n"
+    "   - questions unrelated to the documents or to the conversation so far (the "
+    "search will decide; that is not your job);\n"
+    "   - unfamiliar names, terms or acronyms — e.g. 'what is the CTC split?', "
+    "'explain the PF rules': search for them as written, never ask what they mean;\n"
+    "   - references to the user's documents ('this document', 'the letter', 'the "
+    "file I uploaded') when a listed document name fits;\n"
+    "   - a pronoun whose subject the rest of the question makes clear (e.g. 'why does "
+    "it keep retrying the search?').\n"
     "2. If it is not clear, write one short, friendly question asking what they "
     "mean, suitable to be read aloud.\n"
     "3. If it is clear, rewrite it so it stands alone: replace references like "
-    "'it', 'that' or 'the second one' with what they refer to in the "
-    "conversation. If it already stands alone, keep it unchanged. Do not answer it."
+    "'it', 'that' or 'the second one' with what they refer to in the conversation. "
+    "The document names are ONLY for deciding clarity: never put a file name in the "
+    "rewrite, and never narrow a question to a document the user didn't name in THIS "
+    "question — a new topic doesn't inherit the previous turn's document. If the "
+    "user asks you to search the web or look something up online, leave that request "
+    "out and keep just the question. If it already stands alone, keep it unchanged. "
+    "Do not answer it."
 )
 
 FALLBACK_CLARIFICATION = "Could you tell me a bit more about what you're asking?"
+FALLBACK_SMALL_TALK = "You're welcome."
 
 
 class Contextualized(BaseModel):
     """Field ORDER matters: the model commits to is_clear before it writes a
     rewrite, so it can't talk itself into a subject first."""
 
+    is_small_talk: bool = Field(
+        default=False,
+        description="True only if the message is thanks, an acknowledgement or a greeting that asks nothing",
+    )
+    reply: str = Field(default="", description="If small talk: a short, friendly one-sentence reply")
     is_clear: bool = Field(
         description="False if you cannot tell what the question is about without guessing"
     )
@@ -95,25 +176,59 @@ class Contextualized(BaseModel):
 Contextualizer = Callable[[str, list[BaseMessage]], Contextualized]
 
 
+_FILENAME = re.compile(r"\b([\w\-]+)\.(?:pdf|docx?|pptx|csv|md|txt)\b", re.IGNORECASE)
+
+
+def plain_filenames(text: str) -> str:
+    """GUARD: "acme_policy.pdf" -> "acme policy" in a rewrite. Search doesn't
+    use file names, and a name the rewrite inserted stuck to every later
+    follow-up and was read aloud ("acme underscore policy dot pdf")."""
+    return _FILENAME.sub(lambda m: re.sub(r"[_\-]+", " ", m.group(1)), text)
+
+
 def might_be_vague(question: str) -> bool:
-    return bool(VAGUE_REFERENCE.search(question))
+    return bool(VAGUE_REFERENCE.search(question) or BARE_THAT.search(question))
 
 
-def make_llm_contextualizer(model: BaseChatModel) -> Contextualizer:
+def asks_for_web(question: str) -> bool:
+    return bool(WEB_REQUEST.search(question))
+
+
+def could_be_small_talk(question: str) -> bool:
+    """GUARD: short, no "?", no question word. Anything else is searched,
+    whatever the model says."""
+    return len(question.split()) <= 12 and "?" not in question and not _ASKS_SOMETHING.search(question)
+
+
+def might_be_small_talk(question: str) -> bool:
+    return could_be_small_talk(question) and bool(SMALL_TALK_WORDS.search(question))
+
+
+def contextualize_messages(
+    question: str, history: list[BaseMessage], documents: list[str]
+) -> list[BaseMessage]:
+    conversation = (
+        f"Conversation:\n{format_transcript(history)}"
+        if history
+        else "Conversation: (none — this is the first message)"
+    )
+    names = ", ".join(documents) if documents else "(none)"
+    return [
+        SystemMessage(content=CONTEXTUALIZE_PROMPT),
+        HumanMessage(
+            content=f"{conversation}\n\nThe user's documents: {names}\n\nQuestion: {question}"
+        ),
+    ]
+
+
+def make_llm_contextualizer(
+    model: BaseChatModel, document_names: Callable[[], list[str]] = lambda: []
+) -> Contextualizer:
+    """`document_names` is read on every call, so new uploads count at once."""
     structured = model.with_structured_output(Contextualized)
 
     def contextualize(question: str, history: list[BaseMessage]) -> Contextualized:
-        conversation = (
-            f"Conversation:\n{format_transcript(history)}"
-            if history
-            else "Conversation: (none — this is the first message)"
-        )
-        return structured.invoke(
-            [
-                SystemMessage(content=CONTEXTUALIZE_PROMPT),
-                HumanMessage(content=f"{conversation}\n\nQuestion: {question}"),
-            ]
-        )
+        return structured.invoke(contextualize_messages(question, history, document_names()))
 
     return contextualize
 
@@ -124,10 +239,21 @@ def make_contextualize_question_node(contextualizer: Contextualizer, history_tur
         question = latest.content
         history = recent_history(earlier, history_turns)
         clarification = ""
-        if history or might_be_vague(question):
+        small_talk = False
+        web_requested = asks_for_web(question)
+        if history or might_be_vague(question) or might_be_small_talk(question) or web_requested:
             result = contextualizer(question, history)
-            if result.is_clear:
-                question = result.question.strip() or question
+            if result.is_small_talk and could_be_small_talk(question):
+                small_talk = True
+                clarification = result.reply.strip() or FALLBACK_SMALL_TALK
+            elif result.is_clear:
+                question = plain_filenames(result.question.strip() or question)
+            elif not might_be_vague(question):
+                # GUARD: "unclear" needs evidence IN the question — a vague
+                # reference. Without one, the model's verdict is overruled and
+                # the question goes to search as asked (live: "who works in
+                # Chennai?" and "what is FBA?" were asked back).
+                pass
             else:
                 clarification = result.clarifying_question.strip() or FALLBACK_CLARIFICATION
         return {
@@ -137,7 +263,8 @@ def make_contextualize_question_node(contextualizer: Contextualizer, history_tur
             "clarification": clarification,
             "answer_critique": "",
             "generation_retries": 0,
-            "web_search_approved": False,
+            "web_search_approved": web_requested and not small_talk,
+            "small_talk": small_talk,
         }
 
     return contextualize_question

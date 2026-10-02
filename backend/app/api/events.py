@@ -128,7 +128,9 @@ class TurnTelemetry:
         if node == "contextualize_question":
             detail = {
                 "question": update["question"],
-                "clarify": bool(update["clarification"]),
+                "clarify": bool(update["clarification"]) and not update.get("small_talk", False),
+                "small_talk": update.get("small_talk", False),
+                "web_requested": update.get("web_search_approved", False),
                 "rewritten": update["question"] != self.typed_question,
             }
         elif node == "retrieve":

@@ -24,6 +24,14 @@ Consent must match action: the payload shows the exact query that will be
 searched (the standalone question the user asked — not a corpus-flavoured
 rewrite), and only an explicit True counts as approval. Anything else
 (False, None, "no", a typo) is a rejection: the gate fails closed.
+
+Stage 6: a question that ITSELF asked for the web ("can you search the web
+for what happens if I decline?") arrives here already approved —
+contextualize_question set `web_search_approved` from the user's own words,
+and the rewrite dropped the request, so the query searched is the question
+they asked. Asking "Should I search the web?" again would be a pointless
+round trip, so the gate passes straight through. The documents were still
+searched first (the user's choice: docs first, then web).
 """
 
 from langgraph.types import interrupt
@@ -32,6 +40,8 @@ from app.graph.state import AgentState
 
 
 def propose_web_search(state: AgentState) -> dict:
+    if state.get("web_search_approved") is True:
+        return {"web_search_approved": True}  # asked for in the question itself
     question = state["question"]
     attempts = state["retrieval_retries"] + 1
     searches = "search" if attempts == 1 else "searches"

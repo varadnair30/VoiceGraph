@@ -5,9 +5,15 @@ state), but now grounded in state["documents"] instead of the model's
 parametric memory. Sources are numbered so the model can cite [1], [2]...
 and those numbers map back to real files in the trace.
 
-Stage 3: the model also sees the last few exchanges (a window, not the whole
-thread), so follow-ups read naturally. History is for tone and continuity —
-facts still come ONLY from the context chunks.
+Stage 3 gave the model the last few exchanges, for tone and continuity.
+Stage 6 took them away again: live, after an odd answer about plants,
+"What is the capital of Australia?" (correctly rewritten, web results all
+about Canberra) was answered "the context doesn't mention any plants in a
+policy document..." — the previous turn, dragged into this one. Replayed
+through the graph: 3/3 with history, 0/3 without; a prompt rule ("answer
+only the current question") still leaked 2/3. The question generate
+answers is already STANDALONE (contextualize_question resolved it with the
+history), so the history added nothing the answer needs.
 
 It answers `state["question"]` — the STANDALONE question from
 contextualize_question — not the raw follow-up. Live run: given "what is
@@ -29,7 +35,7 @@ from langchain_core.documents import Document
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
 
-from app.graph.history import recent_history, split_current_turn
+from app.graph.history import split_current_turn
 from app.graph.nodes.web_search import is_web_source
 from app.graph.state import AgentState
 
@@ -38,10 +44,9 @@ SYSTEM_PROMPT = (
     "using ONLY the provided context chunks. Cite the chunk number(s) you "
     "used in square brackets, e.g. [1] or [2][3]. If the context does not "
     "contain the answer, say you don't have enough information — do not "
-    "improvise. Earlier conversation is only there to help you understand "
-    "the question; never state facts from it that the context chunks don't "
-    "support. Answer in plain, speakable sentences — your answers will be "
-    "read aloud."
+    "improvise. Answer in plain, speakable sentences — your answers will be "
+    "read aloud. Never use lists, tables or Markdown; say the items in a "
+    "flowing sentence instead."
 )
 
 # Added to the PROMPT only when the chunks come from the web. A general
@@ -72,9 +77,9 @@ def format_context(documents: list[Document]) -> str:
     )
 
 
-def make_generate_node(model: BaseChatModel, history_turns: int = 0):
+def make_generate_node(model: BaseChatModel):
     def generate(state: AgentState) -> dict:
-        earlier, this_turn = split_current_turn(state["messages"])
+        _, this_turn = split_current_turn(state["messages"])
         prompt = (
             f"Context chunks:\n{format_context(state['documents'])}\n\n"
             f"Question: {state['question']}"
@@ -88,13 +93,7 @@ def make_generate_node(model: BaseChatModel, history_turns: int = 0):
                 f"\n\nYour previous answer:\n{rejected.content}\n\n"
                 f"Reviewer's critique:\n{critique}\n\n{CORRECTION_INSTRUCTION}"
             )
-        response = model.invoke(
-            [
-                SystemMessage(content=SYSTEM_PROMPT),
-                *recent_history(earlier, history_turns),
-                HumanMessage(content=prompt),
-            ]
-        )
+        response = model.invoke([SystemMessage(content=SYSTEM_PROMPT), HumanMessage(content=prompt)])
         if rejected is None:
             return {"messages": [response]}
         return {

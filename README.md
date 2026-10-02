@@ -56,7 +56,7 @@ in LangSmith traces) and **by detection at the infrastructure layer**.
 | 3b | `reflect` node (answer critic, critique-informed capped regeneration) | Reflection — the second cycle | ✅ |
 | 4 | `interrupt()` human gate → Tavily web search (survives process restarts) | Durable human-in-the-loop (`interrupt()` + `Command`) | ✅ |
 | 5 | FastAPI `/chat` + `astream` → SSE (node telemetry, `generate`-only tokens, retract/unverified, timings) | Streaming, async invocation | ✅ |
-| 6 | Deepgram Flux streaming STT (turn detection) + sentence-streamed Flux TTS + filler audio | I/O-agnostic graph; latency engineering | ⬜ |
+| 6 | Deepgram Flux STT (model turn detection) + sentence-by-sentence Flux TTS (Meena), fillers, spoken web gate, barge-in, per-turn latency report | I/O-agnostic graph; latency engineering | ✅ |
 | 7 | React UI (mic, transcript, live node status, threads) | Consuming the event stream | ⬜ |
 | 8 | Postgres, golden eval set, Docker, deploy | Eval-driven regression safety | ⬜ |
 
@@ -80,7 +80,30 @@ uv run python backend/scripts/ingest.py --reset   # wipe the collection and re-e
 
 # Stage 5: HTTP API (FastAPI + Server-Sent Events) on 127.0.0.1:8000
 uv run python backend/scripts/serve.py
+
+# Stage 6: talk to it (DEEPGRAM_API_KEY; headphones recommended)
+uv run python backend/scripts/voice.py                    # --last / --thread <id> to resume
+uv run python backend/scripts/voice.py --mode streaming   # speak while generating
+uv run python backend/scripts/voice.py --barge-in         # interrupt by talking (headphones!)
 ```
+
+## Voice (Stage 6)
+
+`backend/app/voice/` wraps the SAME graph (no graph changes): Flux STT's
+model-native **EndOfTurn** starts a turn; the Stage 5 events drive what is
+said. **verified** mode (default) speaks only answers `reflect` accepted;
+**streaming** speaks each sentence as it's generated and says "Sorry, let me
+correct that." if reflect rejects. Citations/URLs are stripped for speech
+(kept on screen); "According to a web search…" stays audible. Pre-generated
+**fillers** cover the wait ("Let me check your documents." after ~0.8 s of
+silence, "Still looking." on a retry). The web-search gate is **spoken**;
+answer yes/no — unclear replies get one re-ask, then count as no. Half-duplex
+by default (mic muted while speaking); `--barge-in` with headphones.
+
+Measured live (gpt-4o + gpt-4o-mini, Meena voice): Flux TTS first audio
+~110–125 ms; Flux STT EndOfTurn ~0.6 s after you stop; first sound (filler)
+~0.8 s; answer audio ~3.5 s (streaming) to ~4.5 s (verified) after you stop
+speaking — the graph's own first token (~2–3 s, mostly grading) dominates.
 
 ## API (Stage 5)
 
