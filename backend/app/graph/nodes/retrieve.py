@@ -9,7 +9,7 @@ state["documents"] for `grade_documents` to filter.
 
 from app.graph.state import AgentState
 
-RETRIEVED_FOR = "retrieved_for"  # metadata key: the part of a compound question that found the chunk
+RETRIEVED_FOR = "retrieved_for"  # metadata key: the parts of a compound question that found the chunk
 
 
 def make_retrieve_node(retriever):
@@ -21,18 +21,22 @@ def make_retrieve_node(retriever):
             # I fail the assessment, and what if I don't accept the offer?" as ONE
             # query found 1 relevant chunk in 3 searches, and the answer said the
             # letter didn't cover the second part — it did.
-            # Each chunk is tagged with the part that found it: grade_documents
-            # judges it against THAT part (a chunk answering only the second
-            # part is not "relevant to" the whole two-part question — live,
-            # the acceptance clause was rejected exactly that way).
-            documents, seen = [], set()
+            # Each chunk is tagged with EVERY part that found it: grade_documents
+            # keeps it if it's relevant to any of them (a chunk answering only
+            # the second part is not "relevant to" the whole two-part question —
+            # live, the acceptance clause was rejected exactly that way).
+            # Every part, not the first: the eval set caught the probation
+            # clause found by both parts, tagged only with "sick leave?", and
+            # rejected against it.
+            found: dict[tuple, tuple] = {}  # key -> (document, parts that found it)
             for part in parts:
                 for document in retriever.invoke(part):
                     key = (document.metadata.get("source"), document.page_content)
-                    if key not in seen:
-                        seen.add(key)
-                        metadata = {**document.metadata, RETRIEVED_FOR: part}
-                        documents.append(document.model_copy(update={"metadata": metadata}))
+                    found.setdefault(key, (document, []))[1].append(part)
+            documents = [
+                document.model_copy(update={"metadata": {**document.metadata, RETRIEVED_FOR: found_by}})
+                for document, found_by in found.values()
+            ]
             return {"documents": documents, "search_query": query, "sub_questions": parts}
         documents = retriever.invoke(query)
         return {"documents": documents, "search_query": query}

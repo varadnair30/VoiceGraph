@@ -126,14 +126,20 @@ def make_grade_documents_node(grader: Grader):
     def grade_documents(state: AgentState) -> dict:
         question, query = state["question"], state["search_query"]
         documents = state["documents"]
-        # A chunk found by one part of a compound question is judged against
-        # that part (retrieve tags it); the tag is dropped afterwards.
-        jobs = [
-            (part, part, doc) if (part := doc.metadata.get(RETRIEVED_FOR)) else (question, query, doc)
-            for doc in documents
-        ]
-        verdicts = grade_many.batch(jobs) if documents else []
-        kept = [untagged(doc) for doc, ok in zip(documents, verdicts) if ok]
+        # A chunk found by parts of a compound question is judged against
+        # those parts (retrieve tags it) and kept if any says relevant; the
+        # tag is dropped afterwards.
+        jobs, owners = [], []
+        for index, doc in enumerate(documents):
+            for part in doc.metadata.get(RETRIEVED_FOR) or []:
+                jobs.append((part, part, doc))
+                owners.append(index)
+            if not doc.metadata.get(RETRIEVED_FOR):
+                jobs.append((question, query, doc))
+                owners.append(index)
+        verdicts = grade_many.batch(jobs) if jobs else []
+        relevant = {index for index, ok in zip(owners, verdicts) if ok}
+        kept = [untagged(doc) for index, doc in enumerate(documents) if index in relevant]
         return {"documents": kept}
 
     return grade_documents

@@ -207,12 +207,24 @@ def test_an_unclear_verdict_without_a_vague_reference_is_overruled():
 def test_file_names_never_reach_the_search_or_the_answer():
     """Live: a rewrite inserted "acme_policy.pdf"; it stuck to the next
     follow-up (wrong document searched) and was read aloud."""
-    contextualizer = ScriptedContextualizer(clear("What plans are listed in the acme_policy.pdf document?"))
-    graph, retriever = make_graph(contextualizer)
-    final, _ = run(graph, "what plans are listed in this policy document?")
+    contextualizer = ScriptedContextualizer(clear("Which of the plans in the acme_policy.pdf document is cheapest?"))
+    graph, retriever = make_graph(contextualizer, InMemorySaver())
+    run(graph, "what plans are there?", thread_id="t1")
+    final, _ = run(graph, "which one is cheapest?", thread_id="t1")
 
-    assert retriever.seen_queries == ["What plans are listed in the acme policy document?"]
-    assert final["question"] == "What plans are listed in the acme policy document?"
+    assert retriever.seen_queries[-1] == "Which of the plans in the acme policy document is cheapest?"
+    assert final["question"] == "Which of the plans in the acme policy document is cheapest?"
+
+
+def test_a_first_message_keeps_the_users_words():
+    """Eval set: rewriting a first message (nothing to resolve) sometimes
+    dropped the second half of a two-part question."""
+    question = "how many sick leave days do I get, and how long is probation?"
+    contextualizer = ScriptedContextualizer(clear("How many sick leave days do I get?"))
+    graph, retriever = make_graph(contextualizer)
+    final, _ = run(graph, question)
+
+    assert final["question"] == question and retriever.seen_queries == [question]
 
 
 def small_talk(reply: str = "You're welcome!") -> Contextualized:
@@ -322,7 +334,7 @@ def test_each_part_of_a_compound_question_is_searched():
     assert len(contextualizer.calls) == 1  # a first message, checked because it looks compound
     assert retriever.seen_queries == ["What happens if I fail the test?", "What happens if I decline the offer?"]
     assert final["documents"] == DOCS  # the same chunk from both searches, kept once
-    assert final["question"].startswith("What happens if I fail the test, and")  # answered as a whole
+    assert final["question"] == question  # answered as a whole, in the user's words
 
 
 def test_a_single_part_is_just_the_question_and_parts_never_carry_over():
@@ -336,5 +348,5 @@ def test_a_single_part_is_just_the_question_and_parts_never_carry_over():
     run(graph, "what is Y, and how is it used?", thread_id="t1")
     final, _ = run(graph, "and Z?", thread_id="t1")
 
-    assert retriever.seen_queries == ["What is X and how is it used?", "What is Y?", "How is Y used?", "And Z?"]
+    assert retriever.seen_queries == ["what is X and how is it used?", "What is Y?", "How is Y used?", "And Z?"]
     assert final["sub_questions"] == []

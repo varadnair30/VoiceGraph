@@ -289,3 +289,34 @@ def test_each_chunk_is_graded_against_the_part_that_found_it():
 
     assert sorted(graded) == [("what is A?", "A is the first thing."), ("what is B?", "B is the second thing.")]
     assert final["documents"] == [a_doc, b_doc]  # both kept; the part tag is gone
+
+
+def test_a_chunk_found_by_both_parts_is_kept_if_it_answers_either():
+    """Eval set: the probation clause was found by "sick leave?" AND
+    "probation?", tagged only with the first, and rejected against it."""
+    shared = Document(page_content="Probation lasts 6 months.", metadata={"source": "handbook.md"})
+
+    class BothParts(StubContextualizer):
+        def __call__(self, question, history):
+            return Contextualized(is_clear=True, question="sick leave, and probation?",
+                                  parts=["how much sick leave?", "how long is probation?"])
+
+    graded = []
+
+    def grader(question, query, doc):
+        graded.append(question)
+        return "probation" in question
+
+    graph = build_graph(
+        model=RecordingChatModel(messages=replies("answer 1")),
+        grader_model=GenericFakeChatModel(messages=replies()),
+        retriever=type("R", (), {"invoke": lambda self, q: [shared]})(),
+        grader=grader,
+        contextualizer=BothParts(),
+        critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
+        checkpointer=InMemorySaver(),
+    )
+    final = ask(graph, "t1", "how much sick leave, and how long is probation?")
+
+    assert final["documents"] == [shared]
+    assert sorted(graded) == ["how long is probation?", "how much sick leave?"]

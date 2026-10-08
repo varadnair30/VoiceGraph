@@ -273,7 +273,12 @@ def make_contextualize_question_node(contextualizer: Contextualizer, history_tur
                 small_talk = True
                 clarification = result.reply.strip() or FALLBACK_SMALL_TALK
             elif result.is_clear:
-                question = plain_filenames(result.question.strip() or question)
+                if history or web_requested:
+                    question = plain_filenames(result.question.strip() or question)
+                # else GUARD: a first message has nothing to resolve, so it keeps
+                # the user's words. Eval set: the rewrite of "how many sick leave
+                # days, and how long is probation?" was sometimes just its first
+                # half — with no parts listed, the second half was lost.
                 parts = [plain_filenames(p.strip()) for p in result.parts if p.strip()][:MAX_PARTS]
                 if len(parts) < 2:
                     parts = []  # one part is just the question

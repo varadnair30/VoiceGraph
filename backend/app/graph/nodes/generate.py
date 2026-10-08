@@ -62,9 +62,10 @@ SYSTEM_PROMPT = (
 OWN_TERMS_INSTRUCTION = (
     "If the question uses a term the chunks don't use (for example a different "
     "name for an amount), never work out a figure for it and never guess how it "
-    "relates to what they say: give what the chunks state, in their own words, "
-    "and say they don't use that term. When the question only puts something the "
-    "chunks do describe in everyday words, answer normally, with no remarks about wording."
+    "relates to what they say: say they don't use that term, then give the "
+    "closest thing they do state, in their own words (for example a total they "
+    "name). When the question only puts something the chunks do describe in "
+    "everyday words, answer normally, with no remarks about wording."
 )
 
 # Added to the PROMPT only when the chunks come from the web. A general
@@ -102,6 +103,13 @@ def make_generate_node(model: BaseChatModel):
             f"Context chunks:\n{format_context(state['documents'])}\n\n"
             f"Question: {state['question']}\n\n{OWN_TERMS_INSTRUCTION}"
         )
+        parts = state.get("sub_questions") or []
+        if parts:
+            # Eval set: with both facts in one chunk, "PF contribution? And
+            # gratuity eligibility?" sometimes got only the first part answered.
+            prompt += "\n\nThis question has several parts — answer each one: " + " ".join(
+                f"({i}) {part}" for i, part in enumerate(parts, start=1)
+            )
         if any(is_web_source(doc) for doc in state["documents"]):
             prompt += f"\n\n{WEB_PROVENANCE_INSTRUCTION}"
         critique = state.get("answer_critique", "")
