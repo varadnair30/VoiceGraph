@@ -49,6 +49,19 @@ SYSTEM_PROMPT = (
     "flowing sentence instead."
 )
 
+# Next to the question, not in the system prompt — the same lesson as the web
+# provenance rule below. Live (Stage 6): asked for "my actual salary versus
+# the CTC" against a letter that never says "CTC", gpt-4o added the learning
+# incentive to the gross and announced a "maximum CTC" in 3/3 first drafts,
+# with this rule in the SYSTEM prompt. The critic caught it every time, at the
+# cost of a regeneration.
+OWN_TERMS_INSTRUCTION = (
+    "If the question uses a term the chunks don't use (for example a different "
+    "name for an amount), do not guess how it relates to what they say and do "
+    "not calculate one: answer with what the chunks state, in their own words, "
+    "and say they don't use that term."
+)
+
 # Added to the PROMPT only when the chunks come from the web. A general
 # system-prompt rule ("if a source starts with 'web:', say so") was ignored
 # live — gpt-4o answered "The capital of Australia is Canberra [1][2]." — and
@@ -82,7 +95,7 @@ def make_generate_node(model: BaseChatModel):
         _, this_turn = split_current_turn(state["messages"])
         prompt = (
             f"Context chunks:\n{format_context(state['documents'])}\n\n"
-            f"Question: {state['question']}"
+            f"Question: {state['question']}\n\n{OWN_TERMS_INSTRUCTION}"
         )
         if any(is_web_source(doc) for doc in state["documents"]):
             prompt += f"\n\n{WEB_PROVENANCE_INSTRUCTION}"

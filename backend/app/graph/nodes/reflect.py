@@ -103,8 +103,9 @@ Critic = Callable[[str, list[Document], str], Reflection]
 # what happens if...", "I don't have enough information to...") is never a
 # grounding failure — see the Stage 6 note above.
 ABSENCE = re.compile(
-    r"\b(?:does|do|did)(?:n't| not)\s+(?:say|specify|mention|state|cover|provide|separate|explain|address|detail)"
-    r"|\bnot (?:specified|mentioned|stated|covered|provided|detailed)\b"
+    r"\b(?:does|do|did)(?:n't| not)\s+(?:\w+ly\s+)?"  # "doesn't (explicitly) say"
+    r"(?:say|specify|mention|state|cover|provide|separate|explain|address|detail|define|clarify|use)\b"
+    r"|\bnot (?:\w+ly )?(?:specified|mentioned|stated|covered|provided|detailed|defined|used)\b"
     r"|\b(?:enough|insufficient|no) information\b"
     r"|\bcan(?:'t|not) (?:say|tell|determine|confirm)\b",
     re.IGNORECASE,

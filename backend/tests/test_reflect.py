@@ -226,3 +226,13 @@ def test_a_rejection_quoting_a_real_claim_stands():
 def test_the_guard_never_rejects_a_pass():
     passed = Reflection(critique="", unsupported_claims=["anything"], grounded=True)
     assert overrule_false_rejection(passed) == passed
+
+
+def test_gaps_with_an_adverb_are_gaps_too():
+    """Live: "...does not explicitly state that this amount is part of the
+    CTC" and "the chunks do not explicitly define the CTC" were rejected."""
+    for claim in ("It does not explicitly state that this amount is part of the CTC.",
+                  "The chunks do not explicitly define the Cost to Company.",
+                  "The bonus is not clearly specified.",
+                  'The term "CTC" is not used in the provided context.'):
+        assert overrule_false_rejection(rejection(claim)).grounded is True
