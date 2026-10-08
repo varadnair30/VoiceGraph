@@ -17,6 +17,7 @@ from langchain_core.documents import Document
 from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 
+from app.api.progress import ProgressHub
 from app.api.server import AppRuntime, create_app
 from app.graph.build import build_graph
 from app.graph.nodes.contextualize_question import Contextualized
@@ -316,3 +317,65 @@ async def test_health(tmp_path):
     async with running_app(factory(), tmp_path / "db") as (_, client):
         response = await client.get("/health")
     assert response.json() == {"status": "ok"}
+
+
+async def test_threads_are_listed_newest_first_with_their_first_question(tmp_path):
+    async with running_app(factory(), tmp_path / "db") as (_, client):
+        first = (await stream(client, "/chat", {"question": "what is a conditional edge?"}))[0]["thread_id"]
+        second = (await stream(client, "/chat", {"question": "x" * 120}))[0]["thread_id"]
+        await stream(client, "/chat", {"question": "and a follow-up", "thread_id": first})
+        listed = (await client.get("/threads")).json()["threads"]
+
+    assert [t["thread_id"] for t in listed] == [first, second]  # the follow-up made `first` the newest
+    assert listed[0]["title"] == "what is a conditional edge?" and listed[0]["turns"] == 2
+    assert len(listed[1]["title"]) == 80 and listed[1]["title"].endswith("…")
+    assert all(t["updated_at"] for t in listed)
+
+
+async def test_a_thread_can_be_deleted(tmp_path):
+    async with running_app(factory(), tmp_path / "db") as (_, client):
+        thread_id = (await stream(client, "/chat", {"question": "q"}))[0]["thread_id"]
+        deleted = await client.delete(f"/threads/{thread_id}")
+        gone = await client.get(f"/threads/{thread_id}")
+        again = await client.delete(f"/threads/{thread_id}")
+        listed = (await client.get("/threads")).json()["threads"]
+
+    assert deleted.json() == {"deleted": thread_id}
+    assert gone.status_code == 404 and again.status_code == 404
+    assert listed == []
+
+
+async def test_progress_hub_replays_the_current_state_then_streams_live():
+    hub = ProgressHub()
+    hub.bind(asyncio.get_running_loop())
+    hub.publish({"file": "a.pdf", "stage": "parsing", "done": 0, "total": 4})
+    hub.publish({"file": "a.pdf", "stage": "parsing", "done": 2, "total": 4})
+    await asyncio.sleep(0)  # deliveries are scheduled on the loop
+
+    received = []
+
+    async def listen():
+        async for event in hub.subscribe():
+            received.append(event)
+            if event["stage"] == "done":
+                return
+
+    listener = asyncio.create_task(listen())
+    await asyncio.sleep(0)
+    threading.Thread(target=hub.publish, args=({"stage": "done", "added": 3, "removed": 0},)).start()
+    await asyncio.wait_for(listener, 2)
+
+    assert [(e.get("file"), e["stage"], e.get("done")) for e in received] == [
+        ("a.pdf", "parsing", 2),  # only the LATEST state per file is replayed
+        (None, "done", None),
+    ]
+    late = []
+
+    async def late_listener():
+        async for event in hub.subscribe():
+            late.append(event)
+
+    task = asyncio.create_task(late_listener())
+    await asyncio.sleep(0.05)
+    task.cancel()
+    assert late == []  # a finished sync leaves nothing to replay

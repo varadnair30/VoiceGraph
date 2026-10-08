@@ -72,8 +72,12 @@ class DocumentParser:
         sleep=time.sleep,
         clock=time.time,
         log=None,
+        progress=None,
     ):
         self.cache_dir = Path(cache_dir) if cache_dir else None
+        # Structured progress for the web UI (app/api/progress.py): pages done
+        # out of the total, per file. Settable later — the API wires it up.
+        self.progress = progress or (lambda event: None)
         # Progress lines for slow work (cloud parsing can take minutes for a
         # long PDF) — a silent minute after startup looks like a hang.
         self.log = log or (lambda line: None)
@@ -107,6 +111,8 @@ class DocumentParser:
             pages = {}
 
         warnings: list[str] = []
+        total = self._page_total(path, suffix)
+        self._report(path, sum(page.quality == "full" for page in pages.values()), total)
         if use_cloud:
             pages, cloud_error = self._cloud(path, suffix, digest, pages)
             if cloud_error:
@@ -116,6 +122,7 @@ class DocumentParser:
             pages = self._fill_locally(path, suffix, pages, warnings, degraded=cloud_preferred)
 
         self._save(digest, path.name, pages)
+        self._report(path, total, total)
         result = ParsedFile(path.name, self._ordered(pages), warnings, digest=digest)
         if not result.pages:
             result.pages = [ParsedPage(1, "", "none", "deferred")]
@@ -168,8 +175,23 @@ class DocumentParser:
                 return pages, str(exc)
             pages.update({page.page: page for page in fresh if page_range[0] <= page.page <= page_range[1]})
             self.log(f"[parse] {path.name}: pages {page_range[0]}–{page_range[1]} done ({time.monotonic() - started:.0f}s)")
+            self._report(path, sum(page.quality == "full" for page in pages.values()), total)
             self._save(digest, path.name, pages)  # progress survives a failure on the next batch
         return pages, None
+
+    @staticmethod
+    def _page_total(path: Path, suffix: str) -> int:
+        """For progress only: a PDF that can't be opened fails where it always
+        did (in the parsers), not here."""
+        if suffix != ".pdf":
+            return 1
+        try:
+            return max(count_pdf_pages(path), 1)
+        except Exception:  # noqa: BLE001
+            return 1
+
+    def _report(self, path: Path, done: int, total: int) -> None:
+        self.progress({"file": path.name, "stage": "parsing", "done": min(done, total), "total": total})
 
     def _with_retries(self, call):
         for attempt in range(self.max_retries + 1):

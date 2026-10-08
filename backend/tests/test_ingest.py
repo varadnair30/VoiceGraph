@@ -272,3 +272,15 @@ def test_an_empty_data_folder_still_creates_the_collection(tmp_path, client, emb
     assert client.collection_exists(settings.qdrant_collection)
     assert client.count(settings.qdrant_collection).count == 0
     get_retriever(client, embeddings).invoke("anything")  # opens and searches fine
+
+
+def test_ingest_reports_embedding_and_done(data_dir, client, embeddings):
+    events = []
+    run(data_dir, client, embeddings, progress=events.append)
+    run(data_dir, client, embeddings, progress=events.append)  # nothing new: no embedding step
+
+    assert events == [
+        {"stage": "embedding", "chunks": 7},
+        {"stage": "done", "added": 7, "removed": 0},
+        {"stage": "done", "added": 0, "removed": 0},
+    ]

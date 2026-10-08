@@ -129,13 +129,16 @@ def ingest(
     parser: DocumentParser | None = None,
     corpus: CorpusStore | None = None,
     reset: bool = False,
+    progress=None,
 ) -> dict:
     """Sync the collection to mirror `data_dir`. Returns stats for the CLI.
 
     reset=True deletes the collection first and re-embeds everything.
     corpus: when given, each new/changed document's description is
     (re)generated and the corpus description re-assembled (app/rag/corpus.py).
+    progress: called with {"stage": "embedding" | "done", ...} (app/api/progress.py).
     """
+    progress = progress or (lambda event: None)
     client = client or get_qdrant_client()
     embeddings = embeddings or get_embeddings()
     collection = settings.qdrant_collection
@@ -154,6 +157,7 @@ def ingest(
     to_remove = list(stored - wanted.keys())
 
     if to_add:
+        progress({"stage": "embedding", "chunks": len(to_add)})
         _ensure_collection(client, embeddings)
         store = QdrantVectorStore(
             client=client,
@@ -173,6 +177,7 @@ def ingest(
     report = parse_report(parsed)
     if corpus is not None:
         report["warnings"] += corpus.refresh(parsed)
+    progress({"stage": "done", "added": len(to_add), "removed": len(to_remove)})
     return {
         "files": len(parsed),
         "chunks": len(wanted),
@@ -255,6 +260,7 @@ class AutoSync:
             settings.parse_retry_minutes * 60 if retry_interval_s is None else retry_interval_s
         )
         self.clock = clock
+        self.progress = None  # see ingest(progress=...)
         self._fingerprint: tuple | None = None
         self._pending = 0
         self._last_sync = 0.0
@@ -273,6 +279,7 @@ class AutoSync:
             embeddings=self.embeddings,
             parser=self.parser,
             corpus=self.corpus,
+            progress=self.progress,
         )
         # Recorded only after success; taken BEFORE the sync, so a file that
         # changes mid-sync is picked up next time.

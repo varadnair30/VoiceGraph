@@ -164,6 +164,7 @@ class CorpusStore:
         self.override = settings.corpus_description if override is None else override
         self.clock = clock
         self.log = log or (lambda line: None)
+        self.progress = lambda event: None  # the API wires this to the web UI's progress stream
         self._lock = threading.Lock()
         self._cached: tuple[int, str] | None = None  # (file mtime, assembled description)
 
@@ -202,6 +203,7 @@ class CorpusStore:
                 if entry.get("digest") == parsed.digest and not entry.get("stale"):
                     continue
                 self.log(f"[corpus] describing {parsed.source}…")
+                self.progress({"file": parsed.source, "stage": "describing"})
                 entry = self._describe(parsed, entry.get("user_description"))
                 documents[parsed.source] = entry
                 if entry["fits"] is False:

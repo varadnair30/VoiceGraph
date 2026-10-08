@@ -495,3 +495,22 @@ def test_cloud_parsing_prints_progress_per_batch(tmp_path):
     assert lines[0] == "[parse] long.pdf: pages 1–2 of 3 → Unstructured…"
     assert lines[1].startswith("[parse] long.pdf: pages 1–2 done (")
     assert lines[2] == "[parse] long.pdf: pages 3–3 of 3 → Unstructured…"
+
+
+def test_cloud_parsing_reports_structured_progress_for_the_web_ui(tmp_path):
+    events = []
+    parser = DocumentParser(cache_dir=tmp_path / "cache", cloud=FakeCloud(), pdf_batch_pages=2, progress=events.append)
+    parser.parse(text_pdf(tmp_path / "long.pdf", pages=("one", "two", "three"), table=False))
+
+    assert [(e["done"], e["total"]) for e in events] == [(0, 3), (2, 3), (3, 3), (3, 3)]
+    assert {e["file"] for e in events} == {"long.pdf"} and {e["stage"] for e in events} == {"parsing"}
+
+
+def test_local_parsing_reports_start_and_end(tmp_path):
+    events = []
+    parser, _, _ = make_parser(tmp_path)
+    parser.progress = events.append  # the API sets it after construction
+    parser.parse(make_docx(tmp_path / "notes.docx"))
+    parser.parse(make_docx(tmp_path / "notes.docx"))  # cached: no parsing, no progress
+
+    assert [(e["file"], e["done"], e["total"]) for e in events] == [("notes.docx", 0, 1), ("notes.docx", 1, 1)]

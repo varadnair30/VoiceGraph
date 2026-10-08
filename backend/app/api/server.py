@@ -3,6 +3,8 @@
     POST /chat                   {question, thread_id?}  -> SSE stream of a turn
     POST /threads/{id}/resume    {approved: bool}        -> SSE stream of the rest of a paused turn
     GET  /threads/{id}                                   -> history + pending web-search gate
+    GET  /threads                                        -> recent conversations, newest first (Stage 7)
+    DELETE /threads/{id}                                 -> forget a conversation (Stage 7)
     GET  /health
 
     Documents (Stage 5b — data/ over HTTP; see app/rag/documents.py):
@@ -10,6 +12,7 @@
     GET    /documents                                              -> every document's status
     PUT    /documents/{name}/description  {description}            -> re-reconciled description
     DELETE /documents/{name}                                       -> file, chunks and description removed
+    GET    /documents/progress       SSE: parsing / describing / embedding progress (Stage 7, app/api/progress.py)
   Each change runs a forced sync before responding, so the response already
   shows how the file was parsed and any "your description doesn't match"
   warning. Uploads can take a while with cloud parsing (paid once — cached).
@@ -62,6 +65,7 @@ from pydantic import BaseModel, Field, StrictBool
 from sse_starlette import EventSourceResponse
 
 from app.api.events import TurnTelemetry, summarize_state
+from app.api.progress import ProgressHub
 from app.config import settings
 from app.rag.documents import DocumentError, DocumentService
 
@@ -73,6 +77,7 @@ class AppRuntime:
     before_run: Callable[[], None] | None = None  # e.g. sync data/ before each turn
     documents: DocumentService | None = None  # /documents endpoints; None -> 503
     chunk_texts: Callable[[], list[str]] | None = None  # stored chunk text (voice keyterms)
+    progress: ProgressHub | None = None  # ingestion progress for GET /documents/progress
 
 
 # (checkpointer) -> AppRuntime
@@ -152,6 +157,35 @@ class RunRegistry:
         await asyncio.gather(*self._running.values(), return_exceptions=True)
 
 
+TITLE_CHARS = 80
+
+
+async def list_threads(checkpointer: BaseCheckpointSaver, limit: int = 50, scan: int = 5000) -> list[dict]:
+    """Recent conversations, newest first. Checkpoint ids are time-ordered,
+    so the first checkpoint seen for a thread is its latest state; its saved
+    messages give the title (the first question) without loading each thread."""
+    threads: dict[str, dict] = {}
+    async for item in checkpointer.alist(None, limit=scan):
+        configurable = item.config["configurable"]
+        thread_id = configurable["thread_id"]
+        if thread_id in threads or configurable.get("checkpoint_ns"):
+            continue
+        messages = item.checkpoint.get("channel_values", {}).get("messages", [])
+        questions = [m.content for m in messages if m.type == "human"]
+        if not questions:
+            continue  # nothing asked yet
+        title = questions[0] if len(questions[0]) <= TITLE_CHARS else questions[0][: TITLE_CHARS - 1] + "…"
+        threads[thread_id] = {
+            "thread_id": thread_id,
+            "title": title,
+            "turns": len(questions),
+            "updated_at": item.checkpoint.get("ts"),
+        }
+        if len(threads) >= limit:
+            break
+    return list(threads.values())
+
+
 async def sse(thread_id: str, queue: asyncio.Queue) -> AsyncIterator[dict]:
     yield {"event": "thread", "data": json.dumps({"type": "thread", "thread_id": thread_id})}
     while (event := await queue.get()) is not None:
@@ -168,6 +202,10 @@ def production_runtime(checkpointer: BaseCheckpointSaver) -> AppRuntime:
     lock = threading.Lock()
     client = get_qdrant_client()
     auto_sync = AutoSync(client)
+    hub = ProgressHub()  # bound to the event loop by the app's lifespan
+    auto_sync.progress = auto_sync.parser.progress = hub.publish
+    if auto_sync.corpus is not None:
+        auto_sync.corpus.progress = hub.publish
     for line in sync_report(auto_sync()):  # creates the collection before the store opens
         print(f"[sync] {line}")
 
@@ -199,7 +237,9 @@ def production_runtime(checkpointer: BaseCheckpointSaver) -> AppRuntime:
         with lock:
             return stored_texts(client)
 
-    return AppRuntime(graph, before_run=lambda: sync(False), documents=documents, chunk_texts=chunk_texts)
+    return AppRuntime(
+        graph, before_run=lambda: sync(False), documents=documents, chunk_texts=chunk_texts, progress=hub
+    )
 
 
 def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str | None = None) -> FastAPI:
@@ -212,6 +252,9 @@ def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str
     async def lifespan(app: FastAPI):
         async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
             runtime = factory(checkpointer)
+            app.state.checkpointer = checkpointer
+            app.state.progress = runtime.progress or ProgressHub()
+            app.state.progress.bind(asyncio.get_running_loop())
             app.state.graph = runtime.graph
             app.state.registry = RunRegistry(runtime.graph, runtime.before_run)
             app.state.documents = runtime.documents
@@ -242,6 +285,16 @@ def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str
             return await asyncio.to_thread(call, *args)
         except DocumentError as exc:
             raise api_error(exc.status, exc.code, exc.message) from exc
+
+    @app.get("/documents/progress")
+    async def document_progress(request: Request):
+        hub: ProgressHub = request.app.state.progress
+
+        async def events():
+            async for event in hub.subscribe():
+                yield {"event": "progress", "data": json.dumps(event)}
+
+        return EventSourceResponse(events())
 
     @app.get("/documents")
     async def list_documents(request: Request) -> dict:
@@ -301,6 +354,20 @@ def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str
             thread_id, Command(resume=body.approved), snapshot.values.get("question", "")
         )
         return EventSourceResponse(sse(thread_id, queue))
+
+    @app.get("/threads")
+    async def threads(request: Request, limit: int = 50) -> dict:
+        return {"threads": await list_threads(request.app.state.checkpointer, limit=max(1, min(limit, 200)))}
+
+    @app.delete("/threads/{thread_id}")
+    async def delete_thread(thread_id: str, request: Request) -> dict:
+        if request.app.state.registry.is_running(thread_id):
+            raise api_error(409, "thread_busy", f"Thread {thread_id} is still running a turn.")
+        snapshot = await request.app.state.graph.aget_state(thread_config(thread_id))
+        if not snapshot.values:
+            raise api_error(404, "thread_not_found", f"No conversation with id {thread_id}.")
+        await request.app.state.checkpointer.adelete_thread(thread_id)
+        return {"deleted": thread_id}
 
     @app.get("/threads/{thread_id}")
     async def get_thread(thread_id: str, request: Request) -> dict:
