@@ -4,13 +4,28 @@ import { Composer } from "./components/Composer";
 import { DocumentsPanel } from "./components/DocumentsPanel";
 import { GateCard } from "./components/GateCard";
 import { Sidebar } from "./components/Sidebar";
+import { BargeInOption, MicButton, VoiceBar } from "./components/VoiceControls";
 import { useConversation } from "./state/useConversation";
+import { useVoice } from "./voice/useVoice";
 
 export default function App() {
   const chat = useConversation();
   const [showDocuments, setShowDocuments] = useState(false);
   const [showSidebar, setShowSidebar] = useState(false); // phones: the sidebar is a drawer
   const bottom = useRef<HTMLDivElement>(null);
+  const voice = useVoice({
+    threadId: chat.threadId,
+    onThread: chat.adoptThread,
+    onEvent: chat.voiceEvent,
+    onEnd: (reason) => {
+      if (reason) {
+        chat.setNotice(reason);
+        if (chat.threadId) chat.select(chat.threadId); // resync with what the server kept
+      }
+      chat.refreshThreads();
+    },
+  });
+  const talking = voice.state === "listening" || voice.state === "connecting";
 
   useEffect(() => {
     bottom.current?.scrollIntoView({ block: "end" });
@@ -77,15 +92,26 @@ export default function App() {
           {turn?.phase === "running" && (
             <Answer text={turn.text} status={turn.status} steps={turn.steps} retractions={turn.retractions} />
           )}
-          {paused && <GateCard proposal={turn.proposal!} onAnswer={chat.answer} disabled={chat.busy} />}
+          {paused && (
+            <GateCard proposal={turn.proposal!} onAnswer={chat.answer} disabled={chat.busy} voice={talking} />
+          )}
           <div ref={bottom} />
         </div>
 
+        <VoiceBar state={voice.state} caption={voice.caption} />
         <Composer
           onSend={chat.send}
-          disabled={chat.busy}
-          placeholder={paused ? "Answer the question above first — or ask something new" : "Ask a question…"}
+          disabled={chat.busy || talking}
+          placeholder={
+            talking ? "Listening… (stop the mic to type)"
+            : paused ? "Answer the question above first — or ask something new"
+            : "Ask a question…"
+          }
+          extra={<MicButton state={voice.state} onStart={voice.start} onStop={voice.stop} />}
         />
+        <div className="composer-options">
+          <BargeInOption state={voice.state} bargeIn={voice.bargeIn} onChange={voice.toggleBargeIn} />
+        </div>
       </main>
 
       {showDocuments && <DocumentsPanel onClose={() => setShowDocuments(false)} />}

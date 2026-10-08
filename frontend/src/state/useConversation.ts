@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { answerGate, ApiError, ask, deleteThread, getThread, listThreads } from "../api/client";
 import type { ChatMessage, StreamEvent, ThreadSummary } from "../api/types";
+import type { VoiceEvent } from "../voice/voiceClient";
 import { applyEvent, startTurn, type Turn } from "./turn";
 
 const LAST_THREAD = "voicegraph:last-thread";
@@ -22,14 +23,39 @@ function remembered(): string | null {
   }
 }
 
+function answerMessage(turn: Turn): ChatMessage {
+  return {
+    role: "assistant",
+    content: turn.text,
+    final: turn.final ?? undefined,
+    steps: turn.steps,
+    retractions: turn.retractions,
+    unverified: turn.unverified,
+    error: turn.error ?? undefined,
+  };
+}
+
 /** The open conversation: its messages, the turn in progress, and the list of threads. */
 export function useConversation() {
   const [threads, setThreads] = useState<ThreadSummary[]>([]);
   const [threadId, setThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [turn, setTurn] = useState<Turn | null>(null);
+  const [turn, setTurnState] = useState<Turn | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const threadRef = useRef<string | null>(null);
+  const turnRef = useRef<Turn | null>(null); // the live turn, for callbacks outside React's render
+  const gateRef = useRef<Turn | null>(null); // the gate a spoken reply is answering
+
+  const setTurn = useCallback((next: Turn | null) => {
+    turnRef.current = next;
+    setTurnState(next);
+  }, []);
+
+  const adoptThread = useCallback((id: string | null) => {
+    threadRef.current = id;
+    setThreadId(id);
+    remember(id);
+  }, []);
 
   const refreshThreads = useCallback(() => {
     listThreads()
@@ -37,29 +63,30 @@ export function useConversation() {
       .catch(() => setNotice("Can’t reach the VoiceGraph server. Is it running?"));
   }, []);
 
-  const select = useCallback(async (id: string) => {
-    setNotice(null);
-    try {
-      const thread = await getThread(id);
-      threadRef.current = id;
-      setThreadId(id);
-      remember(id);
-      setMessages(thread.messages);
-      setTurn(
-        thread.pending
-          ? { ...startTurn(thread.pending.question, ""), phase: "paused", proposal: thread.pending }
-          : thread.running
-            ? startTurn("", "Still working on the last question…")
-            : null,
-      );
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 404) {
-        remember(null);
-        return;
+  const select = useCallback(
+    async (id: string) => {
+      setNotice(null);
+      try {
+        const thread = await getThread(id);
+        adoptThread(id);
+        setMessages(thread.messages);
+        setTurn(
+          thread.pending
+            ? { ...startTurn(thread.pending.question, ""), phase: "paused", proposal: thread.pending }
+            : thread.running
+              ? startTurn("", "Still working on the last question…")
+              : null,
+        );
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) {
+          remember(null);
+          return;
+        }
+        setNotice(error instanceof Error ? error.message : String(error));
       }
-      setNotice(error instanceof Error ? error.message : String(error));
-    }
-  }, []);
+    },
+    [setTurn, adoptThread],
+  );
 
   useEffect(() => {
     refreshThreads();
@@ -74,51 +101,51 @@ export function useConversation() {
     return () => clearInterval(timer);
   }, [turn, threadId, select]);
 
-  /** Run one streamed request and fold its events into the turn. */
+  /** A turn reached an end: its answer joins the conversation (or it waits at the gate). */
+  const settle = useCallback(
+    (current: Turn) => {
+      if (current.phase === "done" || current.phase === "error") {
+        setMessages((list) => [...list, answerMessage(current)]);
+        setTurn(null);
+      } else if (current.phase === "paused") {
+        setTurn(current);
+      }
+      refreshThreads();
+    },
+    [refreshThreads, setTurn],
+  );
+
+  /** Fold one event into the live turn. */
+  const feed = useCallback(
+    (event: StreamEvent) => {
+      if (event.type === "thread") adoptThread(event.thread_id);
+      const current = turnRef.current;
+      if (!current) return;
+      const next = applyEvent(current, event);
+      if (next.phase === "running") setTurn(next);
+      else settle(next);
+    },
+    [settle, setTurn, adoptThread],
+  );
+
+  /** Run one streamed HTTP request (a question, or a gate answer). */
   const runTurn = useCallback(
     async (initial: Turn, request: (onEvent: (e: StreamEvent) => void) => Promise<void>) => {
-      let current = initial;
-      setTurn(current);
+      setTurn(initial);
       try {
-        await request((event) => {
-          if (event.type === "thread") {
-            threadRef.current = event.thread_id;
-            setThreadId(event.thread_id);
-            remember(event.thread_id);
-          }
-          current = applyEvent(current, event);
-          setTurn(current);
-        });
+        await request(feed);
       } catch (error) {
         if (error instanceof ApiError && error.code === "pending_web_search" && threadRef.current) {
           await select(threadRef.current); // shows the gate this thread is waiting on
           return;
         }
-        current = { ...current, phase: "error", status: "", error: error instanceof Error ? error.message : String(error) };
+        const current = turnRef.current ?? initial;
+        settle({ ...current, phase: "error", status: "", error: error instanceof Error ? error.message : String(error) });
+        return;
       }
-      if (current.phase === "done" || current.phase === "error") {
-        const done = current;
-        setMessages((list) => [
-          ...list,
-          {
-            role: "assistant",
-            content: done.text,
-            final: done.final ?? undefined,
-            steps: done.steps,
-            retractions: done.retractions,
-            unverified: done.unverified,
-            error: done.error ?? undefined,
-          },
-        ]);
-        setTurn(null);
-      } else if (current.phase === "running") {
-        setTurn(null); // the stream ended without a verdict; reload shows what landed
-      } else {
-        setTurn(current); // paused at the gate
-      }
-      refreshThreads();
+      if (turnRef.current?.phase === "running") setTurn(null); // ended without a verdict
     },
-    [refreshThreads, select],
+    [feed, select, settle, setTurn],
   );
 
   const send = useCallback(
@@ -133,21 +160,42 @@ export function useConversation() {
   const answer = useCallback(
     (approved: boolean) => {
       const id = threadRef.current;
-      if (!id || !turn?.proposal) return;
+      const proposal = turnRef.current?.proposal;
+      if (!id || !proposal) return;
       const status = approved ? "Searching the web…" : "Writing the answer…";
-      return runTurn(startTurn(turn.proposal.question, status), (onEvent) => answerGate(id, approved, onEvent));
+      return runTurn(startTurn(proposal.question, status), (onEvent) => answerGate(id, approved, onEvent));
     },
-    [runTurn, turn],
+    [runTurn],
+  );
+
+  /** Voice mode: the server's VoiceSession streams the same turn events. */
+  const voiceEvent = useCallback(
+    (event: VoiceEvent) => {
+      if (event.type === "user") {
+        setMessages((list) => [...list, { role: "user", content: event.text }]);
+        const paused = turnRef.current?.phase === "paused" ? turnRef.current : null;
+        gateRef.current = paused;
+        // A spoken reply to the gate resumes the paused turn; anything else starts a new one.
+        setTurn(paused ? { ...paused, phase: "running", status: "Working…" } : startTurn(event.text));
+        return;
+      }
+      if (event.type === "note") {
+        setMessages((list) => [...list, { role: "assistant", content: event.text }]);
+        // "Sorry, I didn't catch that…": still waiting at the gate — bring its card back.
+        setTurn(event.kind === "reask" ? gateRef.current : null);
+        return;
+      }
+      feed(event);
+    },
+    [feed, setTurn],
   );
 
   const startNew = useCallback(() => {
-    threadRef.current = null;
-    setThreadId(null);
-    remember(null);
+    adoptThread(null);
     setMessages([]);
     setTurn(null);
     setNotice(null);
-  }, []);
+  }, [setTurn, adoptThread]);
 
   const remove = useCallback(
     async (id: string) => {
@@ -163,5 +211,21 @@ export function useConversation() {
   );
 
   const busy = turn?.phase === "running";
-  return { threads, threadId, messages, turn, notice, busy, send, answer, select, startNew, remove, refreshThreads };
+  return {
+    threads,
+    threadId,
+    messages,
+    turn,
+    notice,
+    busy,
+    send,
+    answer,
+    select,
+    startNew,
+    remove,
+    refreshThreads,
+    voiceEvent,
+    adoptThread,
+    setNotice,
+  };
 }

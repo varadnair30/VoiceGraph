@@ -6,6 +6,7 @@
     GET  /threads                                        -> recent conversations, newest first (Stage 7)
     DELETE /threads/{id}                                 -> forget a conversation (Stage 7)
     GET  /health
+    WS   /voice?thread_id=&barge_in=   browser voice: mic PCM in, TTS PCM + turn events out (Stage 7, app/voice/web.py)
 
     Documents (Stage 5b — data/ over HTTP; see app/rag/documents.py):
     POST   /documents                multipart: file, description? -> parse status + reconciled description
@@ -49,13 +50,14 @@ Shutdown waits for in-flight runs before the connection closes.
 
 import asyncio
 import json
+import re
 import threading
 import uuid
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -68,8 +70,13 @@ from app.api.events import TurnTelemetry, summarize_state
 from app.api.progress import ProgressHub
 from app.config import settings
 from app.rag.documents import DocumentError, DocumentService
+from app.voice.web import WebVoiceConfig, run_web_voice
 
 STREAM_MODES = ["updates", "messages", "values"]
+# Only pages served from this machine may use the API. CORS covers fetch; a
+# WebSocket is NOT subject to CORS, so /voice checks the Origin itself —
+# otherwise any website you visit could open ws://127.0.0.1:8000/voice.
+LOCAL_ORIGIN = r"http://(localhost|127\.0\.0\.1)(:\d+)?"
 
 @dataclass
 class AppRuntime:
@@ -78,6 +85,7 @@ class AppRuntime:
     documents: DocumentService | None = None  # /documents endpoints; None -> 503
     chunk_texts: Callable[[], list[str]] | None = None  # stored chunk text (voice keyterms)
     progress: ProgressHub | None = None  # ingestion progress for GET /documents/progress
+    voice: WebVoiceConfig | None = None  # WS /voice; None -> "voice unavailable"
 
 
 # (checkpointer) -> AppRuntime
@@ -147,6 +155,15 @@ class RunRegistry:
             if self._running.get(thread_id) is asyncio.current_task():
                 del self._running[thread_id]
             queue.put_nowait(None)
+
+    def hold(self, thread_id: str) -> None:
+        """Mark a thread busy for a run started elsewhere (a voice session)."""
+        if thread_id in self._running:
+            raise api_error(409, "thread_busy", f"Thread {thread_id} is still running a turn.")
+        self._running[thread_id] = asyncio.current_task()
+
+    def release(self, thread_id: str) -> None:
+        self._running.pop(thread_id, None)
 
     async def wait(self, thread_id: str) -> None:
         task = self._running.get(thread_id)
@@ -237,8 +254,14 @@ def production_runtime(checkpointer: BaseCheckpointSaver) -> AppRuntime:
         with lock:
             return stored_texts(client)
 
+    voice = None
+    if settings.deepgram_api_key:
+        from app.voice.web import production_web_voice
+
+        voice = production_web_voice(chunk_texts)
     return AppRuntime(
-        graph, before_run=lambda: sync(False), documents=documents, chunk_texts=chunk_texts, progress=hub
+        graph, before_run=lambda: sync(False), documents=documents, chunk_texts=chunk_texts, progress=hub,
+        voice=voice,
     )
 
 
@@ -256,6 +279,8 @@ def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str
             app.state.progress = runtime.progress or ProgressHub()
             app.state.progress.bind(asyncio.get_running_loop())
             app.state.graph = runtime.graph
+            app.state.before_run = runtime.before_run
+            app.state.voice = runtime.voice
             app.state.registry = RunRegistry(runtime.graph, runtime.before_run)
             app.state.documents = runtime.documents
             yield
@@ -264,14 +289,45 @@ def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str
     app = FastAPI(title="VoiceGraph", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
-        allow_origin_regex=r"http://(localhost|127\.0\.0\.1)(:\d+)?",
+        allow_origin_regex=LOCAL_ORIGIN,
         allow_methods=["GET", "POST", "PUT", "DELETE"],
         allow_headers=["*"],
     )
 
     @app.get("/health")
-    async def health() -> dict:
-        return {"status": "ok"}
+    async def health(request: Request) -> dict:
+        return {"status": "ok", "voice": request.app.state.voice is not None}
+
+    @app.websocket("/voice")
+    async def voice(websocket: WebSocket, thread_id: str | None = None, barge_in: bool = False):
+        origin = websocket.headers.get("origin")
+        if origin and not re.fullmatch(LOCAL_ORIGIN, origin):
+            await websocket.close(code=1008)  # policy violation: not a local page
+            return
+        await websocket.accept()
+        state = websocket.app.state
+
+        async def refuse(code: str, message: str) -> None:
+            await websocket.send_json({"type": "error", "code": code, "message": message})
+            await websocket.close()
+
+        if state.voice is None:
+            return await refuse("voice_unavailable", "Voice needs DEEPGRAM_API_KEY in the server's .env.")
+        thread_id = thread_id or uuid.uuid4().hex
+        try:
+            state.registry.hold(thread_id)
+        except HTTPException as exc:
+            return await refuse(exc.detail["code"], exc.detail["message"])
+        try:
+            await run_web_voice(
+                websocket, state.voice, state.graph, thread_id, barge_in=barge_in, before_turn=state.before_run
+            )
+        finally:
+            state.registry.release(thread_id)
+        try:
+            await websocket.close()
+        except (RuntimeError, WebSocketDisconnect):
+            pass  # the browser already closed it
 
     def documents_of(request: Request) -> DocumentService:
         service = request.app.state.documents

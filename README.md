@@ -57,7 +57,7 @@ in LangSmith traces) and **by detection at the infrastructure layer**.
 | 4 | `interrupt()` human gate → Tavily web search (survives process restarts) | Durable human-in-the-loop (`interrupt()` + `Command`) | ✅ |
 | 5 | FastAPI `/chat` + `astream` → SSE (node telemetry, `generate`-only tokens, retract/unverified, timings) | Streaming, async invocation | ✅ |
 | 6 | Deepgram Flux STT (model turn detection) + sentence-by-sentence Flux TTS (Meena), fillers, spoken web gate, barge-in, per-turn latency report | I/O-agnostic graph; latency engineering | ✅ |
-| 7 | React UI (mic, transcript, live node status, threads) | Consuming the event stream | ⬜ |
+| 7 | React UI: threads, streamed answers with a live status line, documents with upload progress, browser voice over WebSocket | Consuming the event stream | ✅ |
 | 8 | Postgres, golden eval set, Docker, deploy | Eval-driven regression safety | ⬜ |
 
 ## Setup
@@ -124,6 +124,15 @@ this" trace with per-node timings. The web-search gate is a Yes/No card. The
 documents panel uploads files with a live **progress bar** (pages read,
 summarising, indexing) fed by `GET /documents/progress`.
 
+**Voice in the browser**: the mic button streams 16 kHz PCM over a WebSocket
+(`WS /voice`) to the SAME `VoiceSession` as `voice.py`; Flux TTS audio comes
+back over the socket and the turn events render exactly like a typed turn
+(status line, live captions, spoken web-search gate — say yes or no). The
+Deepgram key never leaves the server; the browser's own echo cancellation
+keeps VoiceGraph's voice out of the mic, and "Let me interrupt by talking"
+turns on barge-in. Say "bye" to end. The socket only accepts pages served
+from this machine (WebSockets aren't covered by CORS).
+
 No login yet: run it on your own machine only.
 
 ## API (Stage 5)
@@ -135,6 +144,7 @@ No login yet: run it on your own machine only.
 | `GET /threads/{id}` | history, `pending` gate proposal (re-render after a reload), `last` answer, `running` |
 | `GET /threads` | recent conversations, newest first: `thread_id`, `title` (first question), `turns`, `updated_at` |
 | `DELETE /threads/{id}` | forget a conversation |
+| `WS /voice?thread_id=&barge_in=` | browser voice: mic PCM in; TTS PCM, captions and turn events out (`backend/app/voice/web.py`) |
 | `GET /documents/progress` | SSE: `{stage: parsing (done/total pages) \| describing \| embedding \| done, file}` while documents sync |
 | `GET /health` | |
 | `POST /documents` (multipart `file`, optional `description`) | upload into `data/` → parsed, embedded and described before the response, which carries the page status, the reconciled description and any mismatch warning |

@@ -316,7 +316,7 @@ async def test_a_run_is_not_cancelled_when_its_client_goes_away(tmp_path):
 async def test_health(tmp_path):
     async with running_app(factory(), tmp_path / "db") as (_, client):
         response = await client.get("/health")
-    assert response.json() == {"status": "ok"}
+    assert response.json() == {"status": "ok", "voice": False}  # no voice config in the fakes
 
 
 async def test_threads_are_listed_newest_first_with_their_first_question(tmp_path):

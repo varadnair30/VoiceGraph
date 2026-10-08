@@ -71,6 +71,13 @@ Spoken questions are searched without "uh", "like," and "okay so"
 LATENCY REPORT per turn, measured from Flux's EndOfTurn: time to the first
 sound (filler or answer), time to the first word of the ANSWER, and the
 graph's own time-to-first-token and total.
+
+ON_EVENT (Stage 7, the browser's voice mode): an optional callback gets the
+same turn events the typed chat streams — {"type": "user", "text"} when a
+turn starts, then every telemetry event (node / token / interrupt / final
+...) — plus {"type": "note", "kind": reask | assumed_no | goodbye, "text"}
+for what is said outside the graph. The web UI renders voice turns exactly like
+typed ones.
 """
 
 import asyncio
@@ -275,6 +282,7 @@ class VoiceSession:
         filler_delay_s: float = 3.0,
         before_turn: Callable[[], None] | None = None,
         log: Callable[[str], None] = print,
+        on_event: Callable[[dict], None] | None = None,
     ):
         self.graph = graph
         self.voice = voice
@@ -284,6 +292,7 @@ class VoiceSession:
         self.filler_delay_s = filler_delay_s
         self.before_turn = before_turn
         self.log = log
+        self.on_event = on_event or (lambda event: None)
         self.echo = EchoGuard()
         self.pending_gate: dict | None = None
         self.cancel_speech = False
@@ -345,12 +354,14 @@ class VoiceSession:
 
     async def handle_turn(self, event: TurnEvent) -> TurnReport:
         self.log(f"\nYou: {event.transcript}")
+        self.on_event({"type": "user", "text": event.transcript})
         self.cancel_speech = False
         report = TurnReport(event.transcript, event.at)
         speech = _Speech(self, report)
         try:
             if is_goodbye(event.transcript):
                 self.log(f"VoiceGraph: {GOODBYE}")
+                self.on_event({"type": "note", "kind": "goodbye", "text": GOODBYE})
                 speech.say(GOODBYE)
                 self.closed = True
             elif (graph_input := await self._gate_answer(event.transcript, speech)) is not None:
@@ -359,6 +370,7 @@ class VoiceSession:
                 await self._run_graph(graph_input, speech, report)
         except Exception as exc:  # noqa: BLE001 — a voice loop must keep listening
             self.log(f"  [error] {type(exc).__name__}: {exc}")
+            self.on_event({"type": "error", "error": type(exc).__name__, "message": str(exc)})
             speech.say(ERROR_REPLY)
         await speech.finish()
         self.reports.append(report)
@@ -377,9 +389,11 @@ class VoiceSession:
         decision = parse_yes_no(transcript)
         if decision is None and not self._reasked:
             self._reasked = True
+            self.on_event({"type": "note", "kind": "reask", "text": GATE_REASK})
             speech.say(GATE_REASK)
             return None
         if decision is None:
+            self.on_event({"type": "note", "kind": "assumed_no", "text": GATE_ASSUMED_NO})
             speech.say(GATE_ASSUMED_NO, answer=False)
         self.pending_gate = None
         self._reasked = False
@@ -402,8 +416,10 @@ class VoiceSession:
         try:
             async for mode, chunk in self.graph.astream(graph_input, self.config, stream_mode=STREAM_MODES):
                 for item in telemetry.feed(mode, chunk):
+                    self.on_event(item)
                     await self._on_event(item, speech, buffer, report)
             for item in telemetry.finish():
+                self.on_event(item)
                 await self._on_event(item, speech, buffer, report)
         finally:
             filler_timer.cancel()
