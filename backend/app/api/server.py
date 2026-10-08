@@ -43,9 +43,9 @@ LangGraph runs them on worker threads, so every Qdrant access shares one
 lock (LockedRetriever + AutoSync) — embedded Qdrant is an in-process data
 structure, not a server. Server mode doesn't need it; it costs nothing there.
 
-The checkpointer is AsyncSqliteSaver: `from_conn_string` is an async context
-manager, so it's entered in the lifespan and kept for the app's lifetime.
-Shutdown waits for in-flight runs before the connection closes.
+The checkpointer (AsyncSqliteSaver, or AsyncPostgresSaver with DATABASE_URL —
+app/memory.py) is an async context manager, entered in the lifespan and kept
+for the app's lifetime. Shutdown waits for in-flight runs before it closes.
 """
 
 import asyncio
@@ -61,7 +61,6 @@ from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile, Web
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from langgraph.types import Command
 from pydantic import BaseModel, Field, StrictBool
 from sse_starlette import EventSourceResponse
@@ -69,6 +68,7 @@ from sse_starlette import EventSourceResponse
 from app.api.events import TurnTelemetry, summarize_state
 from app.api.progress import ProgressHub
 from app.config import settings
+from app.memory import describe, open_async_checkpointer
 from app.rag.documents import DocumentError, DocumentService
 from app.voice.web import WebVoiceConfig, run_web_voice
 
@@ -267,13 +267,16 @@ def production_runtime(checkpointer: BaseCheckpointSaver) -> AppRuntime:
 
 def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str | None = None) -> FastAPI:
     """App factory. Tests pass a `runtime_factory` built from fakes and a temp
-    `checkpoint_db`; `uvicorn --factory` calls it with no arguments."""
+    `checkpoint_db` (always SQLite); `uvicorn --factory` calls it with no
+    arguments (SQLite, or Postgres when DATABASE_URL is set)."""
     factory = runtime_factory or production_runtime
-    db_path = str(checkpoint_db or settings.checkpoint_db)
+    database_url = "" if checkpoint_db else None
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
-        async with AsyncSqliteSaver.from_conn_string(db_path) as checkpointer:
+        if checkpoint_db is None:
+            print(f"[memory] conversations in {describe()}")
+        async with open_async_checkpointer(checkpoint_db, database_url) as checkpointer:
             runtime = factory(checkpointer)
             app.state.checkpointer = checkpointer
             app.state.progress = runtime.progress or ProgressHub()

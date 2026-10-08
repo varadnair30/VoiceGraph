@@ -9,7 +9,7 @@ Run from the repo root:
 While chatting: /new starts a fresh conversation, exit quits (and prints
 the command to resume). /about <file> <text> tells VoiceGraph what a
 document is about (quote names with spaces); /about alone lists documents. Conversations are checkpointed to
-settings.checkpoint_db (SQLite), keyed by thread id, so they survive
+settings.checkpoint_db (SQLite; Postgres with DATABASE_URL), keyed by thread id, so they survive
 restarts.
 
 data/ is synced automatically — on startup and before each question, if any
@@ -47,13 +47,12 @@ from dotenv import load_dotenv
 load_dotenv()  # must run before graph imports so LangSmith env vars apply
 
 import argparse
-import sqlite3
 import sys
 import uuid
 
 import openai
 from langchain_core.messages import HumanMessage
-from langgraph.checkpoint.sqlite import SqliteSaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
 from qdrant_client.http.exceptions import ResponseHandlingException, UnexpectedResponse
 
@@ -61,6 +60,7 @@ from app.api.events import TurnTelemetry
 from app.config import settings
 from app.graph.build import build_graph
 from app.graph.nodes.web_search import make_tavily_searcher
+from app.memory import open_checkpointer
 from app.rag.documents import DocumentError, DocumentService, parse_about_command
 from app.rag.ingest import AutoSync, EmbeddingModelMismatchError, sync_report
 from app.rag.retriever import QdrantConnectionError, get_qdrant_client, get_retriever
@@ -97,7 +97,7 @@ def new_thread_id() -> str:
     return uuid.uuid4().hex[:8]
 
 
-def latest_thread_id(checkpointer: SqliteSaver) -> str | None:
+def latest_thread_id(checkpointer: BaseCheckpointSaver) -> str | None:
     """Most recently used thread (checkpoint ids are time-ordered)."""
     latest = next(iter(checkpointer.list(None, limit=1)), None)
     return latest.config["configurable"]["thread_id"] if latest else None
@@ -261,8 +261,7 @@ def resume_pending(graph, thread_id: str) -> None:
     report(final, proposal["question"])
 
 
-def chat(conn: sqlite3.Connection, args: argparse.Namespace) -> None:
-    checkpointer = SqliteSaver(conn)
+def chat(checkpointer: BaseCheckpointSaver, args: argparse.Namespace) -> None:
     searcher = None
     if settings.tavily_api_key:
         searcher = make_tavily_searcher(settings.tavily_api_key, settings.web_search_max_results)
@@ -345,15 +344,9 @@ def main() -> None:
     resume.add_argument("--last", action="store_true", help="resume the most recent conversation")
     args = parser.parse_args()
 
-    # One long-lived connection for the whole session. (SqliteSaver's
-    # from_conn_string() is a context manager — awkward for a REPL.)
-    # check_same_thread=False is safe: the saver guards the connection with a
-    # lock, and graph steps may run on worker threads.
-    conn = sqlite3.connect(settings.checkpoint_db, check_same_thread=False)
-    try:
-        chat(conn, args)
-    finally:
-        conn.close()
+    # One saver for the whole session: SQLite, or Postgres with DATABASE_URL.
+    with open_checkpointer() as checkpointer:
+        chat(checkpointer, args)
 
 
 if __name__ == "__main__":

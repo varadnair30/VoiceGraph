@@ -15,6 +15,9 @@ Then, from another terminal (-N: print events as they arrive):
 Binds to settings.api_host (127.0.0.1 by default — no auth yet). In embedded
 Qdrant mode the server holds the storage lock, so chat.py / ingest.py can't
 run at the same time; use QDRANT_MODE=server to run both.
+
+Conversations: SQLite (CHECKPOINT_DB) unless DATABASE_URL points at Postgres
+(app/memory.py) — on Windows that needs a selector event loop, set here.
 """
 
 from dotenv import load_dotenv
@@ -31,11 +34,13 @@ warnings.filterwarnings("ignore", message="Pydantic serializer warnings")
 import uvicorn
 
 from app.config import settings
+from app.memory import event_loop_factory
 
 
 def main() -> None:
+    loop = "asyncio:SelectorEventLoop" if event_loop_factory() else "auto"
     uvicorn.run(
-        "app.api.server:create_app", factory=True, host=settings.api_host, port=settings.api_port
+        "app.api.server:create_app", factory=True, host=settings.api_host, port=settings.api_port, loop=loop
     )
 
 

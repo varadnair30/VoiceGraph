@@ -48,10 +48,11 @@ import sys
 import time
 import uuid
 
-from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
+from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from app.api.server import production_runtime
 from app.config import settings
+from app.memory import event_loop_factory, open_async_checkpointer
 from app.voice.audio import Microphone, Speaker
 from app.voice.deepgram import FluxSTT, FluxTTS
 from app.voice.keyterms import extract_keyterms, merge_keyterms
@@ -69,7 +70,7 @@ async def pump_microphone(mic: Microphone, stt: FluxSTT, voice: FluxVoice, speak
         await stt.send_audio(mic.silence() if muted else chunk)
 
 
-async def latest_thread(saver: AsyncSqliteSaver) -> str | None:
+async def latest_thread(saver: BaseCheckpointSaver) -> str | None:
     async for checkpoint in saver.alist(None, limit=1):
         return checkpoint.config["configurable"]["thread_id"]
     return None
@@ -82,7 +83,7 @@ async def main(args: argparse.Namespace) -> None:
     barge_in = args.barge_in or settings.voice_barge_in
     key = settings.deepgram_api_key
 
-    async with AsyncSqliteSaver.from_conn_string(settings.checkpoint_db) as saver:
+    async with open_async_checkpointer() as saver:
         runtime = production_runtime(saver)  # same graph + data/ sync + web gate as the API
         from_docs = extract_keyterms(runtime.chunk_texts()) if settings.voice_keyterms_from_docs else []
         keyterms = merge_keyterms(settings.voice_keyterms, from_docs)
@@ -127,6 +128,6 @@ if __name__ == "__main__":
     parser.add_argument("--mode", choices=["verified", "streaming"], help="override VOICE_SPEAK_MODE")
     parser.add_argument("--barge-in", action="store_true", help="talk over VoiceGraph to interrupt (headphones!)")
     try:
-        asyncio.run(main(parser.parse_args()))
+        asyncio.run(main(parser.parse_args()), loop_factory=event_loop_factory())
     except KeyboardInterrupt:
         print("\n[voice] bye")

@@ -112,6 +112,14 @@ Measured live (gpt-4o + gpt-4o-mini, Meena voice): Flux TTS first audio
 ~0.8 s; answer audio ~3.5 s (streaming) to ~4.5 s (verified) after you stop
 speaking — the graph's own first token (~2–3 s, mostly grading) dominates.
 
+## Memory backends (Stage 8)
+
+Conversations (LangGraph checkpoints) live in a SQLite file (`CHECKPOINT_DB`)
+by default. Set `DATABASE_URL=postgresql://…` and every entrypoint — the API,
+`chat.py`, `voice.py` — uses Postgres instead (`backend/app/memory.py`;
+tables are created on first use). Same interface either way: the gate's
+`interrupt()`/resume, the thread list and deletes behave identically.
+
 ## Web app (Stage 7)
 
 `frontend/` — React + TypeScript (Vite), plain CSS, talking to the API through

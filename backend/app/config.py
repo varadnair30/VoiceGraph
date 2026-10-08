@@ -69,6 +69,9 @@ class Settings(BaseSettings):
     # Memory (Stage 3)
     # SQLite file for checkpoints (conversation state per thread_id).
     checkpoint_db: str = "checkpoints.db"
+    # Stage 8: set to use Postgres instead (postgresql://user:pass@host:5432/db);
+    # see app/memory.py. Empty = the SQLite file above.
+    database_url: str = ""
     # How many earlier exchanges (question + answer) the LLM sees. The full
     # history stays in the checkpoint; this only windows the PROMPT.
     history_turns: int = Field(default=3, ge=0)
