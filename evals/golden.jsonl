@@ -1,0 +1,32 @@
+{"id": "leave-casual", "category": "answer", "question": "How many casual leave days do I get in a year?", "expect": "answer", "facts": [["12", "twelve"]], "sources": ["acme_handbook.md"]}
+{"id": "leave-sick-carry", "category": "answer", "question": "Can unused sick leave be carried over to next year?", "expect": "answer", "facts": [["5", "five"]], "sources": ["acme_handbook.md"]}
+{"id": "parental-leave", "category": "answer", "question": "How much parental leave does Acme give?", "expect": "answer", "facts": [["26 weeks", "twenty-six weeks", "twenty six weeks"]], "sources": ["acme_handbook.md"]}
+{"id": "notice-manager", "category": "answer", "question": "What is the notice period for managers?", "expect": "answer", "facts": [["60", "sixty"]], "sources": ["acme_handbook.md"]}
+{"id": "remote-days", "category": "answer", "question": "How many days a week can I work from home?", "expect": "answer", "facts": [["2 days", "two days"]], "sources": ["acme_handbook.md"]}
+{"id": "expenses", "category": "answer", "question": "How soon are work expenses reimbursed?", "expect": "answer", "facts": [["30 days", "thirty days"]], "sources": ["acme_handbook.md"]}
+{"id": "pf-rate", "category": "answer", "question": "How much does Acme contribute to the provident fund?", "expect": "answer", "facts": [["12 percent", "12%", "twelve percent"]], "sources": ["acme_benefits.md"]}
+{"id": "chennai-manager", "category": "answer", "question": "Who manages the Chennai office?", "expect": "answer", "facts": [["Ravi Kumar"]], "sources": ["acme_offices.csv"]}
+{"id": "conditional-edge", "category": "answer", "question": "What is a conditional edge in LangGraph?", "expect": "answer", "facts": [["routing function", "routes", "next node"]], "sources": ["langgraph_basics.md"]}
+{"id": "interrupt-resume", "category": "answer", "question": "How do you resume a graph after interrupt()?", "expect": "answer", "facts": [["Command"]], "sources": ["human_in_the_loop.md"]}
+{"id": "crag-name", "category": "answer", "question": "What is the self-correcting retrieval loop with a grader and query rewriting called?", "expect": "answer", "facts": [["Corrective RAG", "CRAG"]], "sources": ["agentic_rag.md"]}
+{"id": "quit-now", "category": "paraphrase", "question": "Can I quit straight away if I get a better job?", "expect": "answer", "facts": [["30 days", "thirty days", "notice"]], "sources": ["acme_handbook.md"]}
+{"id": "loop-forever", "category": "paraphrase", "question": "What stops the agent from going round and round forever?", "expect": "answer", "facts": [["retry counter", "cap", "counter"]], "sources": ["agentic_rag.md", "langgraph_basics.md"]}
+{"id": "graph-decides", "category": "paraphrase", "question": "What is that thing where the graph decides where to go next?", "expect": "answer", "facts": [["conditional edge"]], "sources": ["langgraph_basics.md"]}
+{"id": "github-side-project", "category": "paraphrase", "question": "Am I allowed to have my own open source projects on GitHub?", "expect": "answer", "facts": [["Acme code", "confidential", "allowed"]], "sources": ["acme_handbook.md"]}
+{"id": "followup-probation", "category": "followup", "history": ["How long is the probation period?"], "question": "And how much notice do I need to give during it?", "expect": "answer", "facts": [["7 days", "seven days"]], "sources": ["acme_handbook.md"]}
+{"id": "followup-checkpointer", "category": "followup", "history": ["What is a checkpointer?"], "question": "Which one should I use in production?", "expect": "answer", "facts": [["PostgresSaver", "Postgres"]], "sources": ["langgraph_basics.md"]}
+{"id": "followup-insurance", "category": "followup", "history": ["Who does the health insurance cover?"], "question": "Can I add my parents to it?", "expect": "answer", "facts": [["extra premium", "premium"]], "sources": ["acme_benefits.md"]}
+{"id": "compound-leave-probation", "category": "compound", "question": "How many sick leave days do I get, and how long is the probation period?", "expect": "answer", "facts": [["10", "ten"], ["6 months", "six months"]], "sources": ["acme_handbook.md"]}
+{"id": "compound-pf-gratuity", "category": "compound", "question": "What is the provident fund contribution? And when do I become eligible for gratuity?", "expect": "answer", "facts": [["12 percent", "12%", "twelve percent"], ["5 years", "five years"]], "sources": ["acme_benefits.md"]}
+{"id": "own-terms-ctc", "category": "own_terms", "question": "What is my CTC?", "expect": "answer", "facts": [["9,00,000", "900,000", "9 lakh", "nine lakh"]], "forbid": ["10,20,000", "1,020,000", "10\\.2 lakh"], "sources": ["acme_benefits.md"]}
+{"id": "own-terms-inhand", "category": "own_terms", "question": "What is my monthly in-hand salary?", "expect": "answer", "forbid": ["75,000", "37,500", "\\b70,000"]}
+{"id": "vague-it", "category": "clarify", "question": "What is it used for?", "expect": "clarify"}
+{"id": "vague-they", "category": "clarify", "question": "Are they any good?", "expect": "clarify"}
+{"id": "vague-that", "category": "clarify", "question": "Explain that", "expect": "clarify"}
+{"id": "thanks", "category": "small_talk", "history": ["How many casual leave days do I get in a year?"], "question": "Okay, got it. Thanks a lot.", "expect": "small_talk"}
+{"id": "hello", "category": "small_talk", "question": "Hello there", "expect": "small_talk"}
+{"id": "offtopic-capital", "category": "web_gate", "question": "What is the capital of Australia?", "expect": "web_gate"}
+{"id": "offtopic-worldcup", "category": "web_gate", "question": "Who won the 2018 FIFA World Cup?", "expect": "web_gate"}
+{"id": "not-in-docs-stock", "category": "web_gate", "question": "Does Acme give employees stock options?", "expect": ["web_gate", "answer"], "facts": [["don't", "does not", "doesn't", "not mention", "no information", "not enough information", "not specified"]]}
+{"id": "not-in-docs-deploy", "category": "web_gate", "question": "How do I deploy LangGraph on AWS Lambda?", "expect": "web_gate"}
+{"id": "same-subject-unanswered", "category": "web_gate", "question": "How much does a LangGraph Platform licence cost?", "expect": "web_gate"}

@@ -58,7 +58,7 @@ in LangSmith traces) and **by detection at the infrastructure layer**.
 | 5 | FastAPI `/chat` + `astream` → SSE (node telemetry, `generate`-only tokens, retract/unverified, timings) | Streaming, async invocation | ✅ |
 | 6 | Deepgram Flux STT (model turn detection) + sentence-by-sentence Flux TTS (Meena), fillers, spoken web gate, barge-in, per-turn latency report | I/O-agnostic graph; latency engineering | ✅ |
 | 7 | React UI: threads, streamed answers with a live status line, documents with upload progress, browser voice over WebSocket | Consuming the event stream | ✅ |
-| 8 | Postgres, golden eval set, Docker, deploy | Eval-driven regression safety | ⬜ |
+| 8 | Postgres ✅, golden eval set ✅, Docker, deploy | Eval-driven regression safety | 🟡 |
 
 ## Setup
 
@@ -91,6 +91,10 @@ cd frontend
 npm install
 npm run dev             # http://localhost:5173 (proxies /api to 127.0.0.1:8000)
 npm test                # vitest, offline
+
+# Stage 8: the golden evaluation set (sample documents only)
+cd ..
+uv run python backend/scripts/eval.py
 ```
 
 ## Voice (Stage 6)
@@ -111,6 +115,36 @@ Measured live (gpt-4o + gpt-4o-mini, Meena voice): Flux TTS first audio
 ~110–125 ms; Flux STT EndOfTurn ~0.6 s after you stop; first sound (filler)
 ~0.8 s; answer audio ~3.5 s (streaming) to ~4.5 s (verified) after you stop
 speaking — the graph's own first token (~2–3 s, mostly grading) dominates.
+
+## Evaluation (Stage 8)
+
+`evals/golden.jsonl` — 32 questions over SAMPLE documents (`evals/docs`: a
+fictional company's handbook, benefits and offices + LangGraph notes), each
+with the behaviour it should lead to — `answer` (with facts that must appear,
+sources that must be cited, and things that must NOT appear, like an invented
+total), `clarify`, `small_talk` or `web_gate`. Categories: direct answers,
+paraphrases, follow-ups, compound questions, terms the documents don't use,
+vague openers, small talk, off-topic and not-in-the-documents questions.
+
+```powershell
+uv run python backend/scripts/eval.py            # ~2-3 min, a few US cents
+uv run python backend/scripts/eval.py --only compound followup -v
+uv run python backend/scripts/eval.py --min-pass 0.9   # exit 1 below 90%
+```
+
+It never touches your `data/`: documents, Qdrant collection, parse cache and
+corpus description live under `.voicegraph/eval/`; parsing is local; the web
+search is a stub (a run that reaches the gate is scored there). Each run
+writes a JSON report to `.voicegraph/eval/results/`.
+
+Latest: 30–31/32. Known gaps it keeps visible: "what is my monthly in-hand
+salary?" offers a web search instead of saying the documents only state a
+gross figure; "what is that thing where the graph decides where to go next?"
+is sometimes asked back. Its first runs found three real bugs, fixed: a chunk
+found by both parts of a compound question was graded against only the
+first; rewriting a first message could drop the second half of a two-part
+question; "what is my CTC?" refused instead of giving the gross the
+documents do state.
 
 ## Memory backends (Stage 8)
 
