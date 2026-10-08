@@ -85,6 +85,12 @@ uv run python backend/scripts/serve.py
 uv run python backend/scripts/voice.py                    # --last / --thread <id> to resume
 uv run python backend/scripts/voice.py --mode streaming   # speak while generating
 uv run python backend/scripts/voice.py --barge-in         # interrupt by talking (headphones!)
+
+# Stage 7: the web app (Node 20+) — keep serve.py running, then:
+cd frontend
+npm install
+npm run dev             # http://localhost:5173 (proxies /api to 127.0.0.1:8000)
+npm test                # vitest, offline
 ```
 
 ## Voice (Stage 6)
@@ -95,8 +101,9 @@ said. **verified** mode (default) speaks only answers `reflect` accepted;
 **streaming** speaks each sentence as it's generated and says "Sorry, let me
 correct that." if reflect rejects. Citations/URLs are stripped for speech
 (kept on screen); "According to a web search…" stays audible. Pre-generated
-**fillers** cover the wait ("Let me check your documents." after ~0.8 s of
-silence, "Still looking." on a retry). The web-search gate is **spoken**;
+**fillers** cover the wait ("Let me check your documents." on the first
+search; on later turns a short filler only after 3 s of silence; "Still
+looking." on a retry). The web-search gate is **spoken**;
 answer yes/no — unclear replies get one re-ask, then count as no. Half-duplex
 by default (mic muted while speaking); `--barge-in` with headphones.
 
@@ -105,6 +112,20 @@ Measured live (gpt-4o + gpt-4o-mini, Meena voice): Flux TTS first audio
 ~0.8 s; answer audio ~3.5 s (streaming) to ~4.5 s (verified) after you stop
 speaking — the graph's own first token (~2–3 s, mostly grading) dominates.
 
+## Web app (Stage 7)
+
+`frontend/` — React + TypeScript (Vite), plain CSS, talking to the API through
+`/api`. Conversations in a sidebar (reopen, delete); answers stream in word by
+word under a live **status line** ("Searching your documents… → Checking which
+passages are relevant… → Rephrasing the search… → Writing the answer… →
+Double-checking the answer…"); each answer shows its sources, badges (from
+the web / corrected after a check / couldn't fully verify) and a "How I got
+this" trace with per-node timings. The web-search gate is a Yes/No card. The
+documents panel uploads files with a live **progress bar** (pages read,
+summarising, indexing) fed by `GET /documents/progress`.
+
+No login yet: run it on your own machine only.
+
 ## API (Stage 5)
 
 | Endpoint | |
@@ -112,6 +133,9 @@ speaking — the graph's own first token (~2–3 s, mostly grading) dominates.
 | `POST /chat` `{question, thread_id?}` | SSE stream of one turn |
 | `POST /threads/{id}/resume` `{approved: bool}` | SSE stream of the rest of a turn paused at the web-search gate |
 | `GET /threads/{id}` | history, `pending` gate proposal (re-render after a reload), `last` answer, `running` |
+| `GET /threads` | recent conversations, newest first: `thread_id`, `title` (first question), `turns`, `updated_at` |
+| `DELETE /threads/{id}` | forget a conversation |
+| `GET /documents/progress` | SSE: `{stage: parsing (done/total pages) \| describing \| embedding \| done, file}` while documents sync |
 | `GET /health` | |
 | `POST /documents` (multipart `file`, optional `description`) | upload into `data/` → parsed, embedded and described before the response, which carries the page status, the reconciled description and any mismatch warning |
 | `GET /documents` | every document: pages (`full`/`degraded`/`deferred`), parsers, description |
@@ -220,4 +244,8 @@ backend/
 │   └── voice/           # Deepgram Flux STT/TTS (Stage 6)
 ├── scripts/             # terminal entrypoints per stage
 └── tests/               # offline, mocked
+frontend/                # React web app (Stage 7)
+├── src/api/             # fetch + SSE client, event types
+├── src/state/           # turn reducer (status line), conversation hook
+└── src/components/      # sidebar, answer, gate card, documents panel
 ```
