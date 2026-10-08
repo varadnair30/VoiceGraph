@@ -72,6 +72,7 @@ class AppRuntime:
     graph: object
     before_run: Callable[[], None] | None = None  # e.g. sync data/ before each turn
     documents: DocumentService | None = None  # /documents endpoints; None -> 503
+    chunk_texts: Callable[[], list[str]] | None = None  # stored chunk text (voice keyterms)
 
 
 # (checkpointer) -> AppRuntime
@@ -161,7 +162,7 @@ def production_runtime(checkpointer: BaseCheckpointSaver) -> AppRuntime:
     """The real wiring: Qdrant + OpenAI (+ Tavily when TAVILY_API_KEY is set)."""
     from app.graph.build import build_graph
     from app.graph.nodes.web_search import make_tavily_searcher
-    from app.rag.ingest import AutoSync, sync_report
+    from app.rag.ingest import AutoSync, stored_texts, sync_report
     from app.rag.retriever import LockedRetriever, get_qdrant_client, get_vector_store
 
     lock = threading.Lock()
@@ -194,7 +195,11 @@ def production_runtime(checkpointer: BaseCheckpointSaver) -> AppRuntime:
         corpus=auto_sync.corpus,
         max_bytes=settings.max_upload_mb * 1024 * 1024,
     )
-    return AppRuntime(graph, before_run=lambda: sync(False), documents=documents)
+    def chunk_texts() -> list[str]:
+        with lock:
+            return stored_texts(client)
+
+    return AppRuntime(graph, before_run=lambda: sync(False), documents=documents, chunk_texts=chunk_texts)
 
 
 def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str | None = None) -> FastAPI:

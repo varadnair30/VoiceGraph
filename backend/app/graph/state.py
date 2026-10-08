@@ -42,6 +42,10 @@ Stage 6: `small_talk` — this turn is thanks / "okay, got it" / a greeting:
          `web_search_approved` can now also start True: a question that
          itself asks for the web ("...search the web for X") is the
          approval. The documents are still searched first.
+         `sub_questions` — the separate parts of a compound question ("what
+         if I fail the test, and what if I decline the offer?"), each
+         searched on its own on the FIRST retrieval pass; empty for a single
+         question. Written every turn by `contextualize_question`. No reducer.
 
 This file grows ONE field at a time as stages land, so its git history
 tells the story of how the graph evolved.
@@ -75,3 +79,4 @@ class AgentState(TypedDict):
     generation_retries: NotRequired[int]
     web_search_approved: NotRequired[bool]
     small_talk: NotRequired[bool]
+    sub_questions: NotRequired[list[str]]

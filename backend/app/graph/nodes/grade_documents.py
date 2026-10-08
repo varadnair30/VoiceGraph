@@ -43,6 +43,7 @@ from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import RunnableLambda
 from pydantic import BaseModel, Field
 
+from app.graph.nodes.retrieve import RETRIEVED_FOR
 from app.graph.state import AgentState
 
 # (question, search_query, document) -> relevant?
@@ -51,11 +52,24 @@ Grader = Callable[[str, str, Document], bool]
 # Strict on purpose: "same subject" is NOT relevance. A lenient grader
 # (tried first) passed nearly every chunk of a single-topic corpus, which
 # makes filtering — and the whole loop — a no-op.
+# Stage 6: but TOO strict for practical questions. Live, "can I leave
+# immediately if I get another job offer?" was searched 3 times; retrieval
+# put the notice-period clauses in the top 4 every time, and the grader
+# rejected all of them ("doesn't mention another job"). Rules the answer
+# DEPENDS ON now count. Regression (Stage 2 corpus, 10 cases x 2 runs):
+# off-corpus and same-subject-but-unanswered questions still get 0 chunks;
+# "can the agent search the web on its own?" now finds the gate chunk (the
+# strict prompt found none). One drifted rewrite of a vague opener ("what is
+# it used for?") gets 1 chunk through — that question is stopped earlier,
+# by contextualize_question's clarity gate, before any search.
 GRADER_PROMPT = (
     "You grade whether a retrieved document chunk is relevant to the USER'S "
     "QUESTION. It is relevant only if it contains information that directly "
-    "helps answer that question. Being about the same general subject, or "
-    "sharing words with it, is NOT enough. You may also see the search query "
+    "helps answer that question. That includes a rule, condition or term the "
+    "answer depends on, even when it doesn't use the question's words (e.g. a "
+    "notice-period clause answers 'can I quit straight away?'). Being about the "
+    "same general subject, or sharing words with it, is NOT enough. You may also "
+    "see the search query "
     "that retrieved the chunk: a rewrite of the question. Treat it only as a "
     "hint about what the question means, and judge the chunk against the "
     "user's question itself. If the rewrite assumes a meaning the question "
@@ -94,6 +108,13 @@ def make_llm_grader(model: BaseChatModel) -> Grader:
     return grade
 
 
+def untagged(document: Document) -> Document:
+    if RETRIEVED_FOR not in document.metadata:
+        return document
+    metadata = {k: v for k, v in document.metadata.items() if k != RETRIEVED_FOR}
+    return document.model_copy(update={"metadata": metadata})
+
+
 def make_grade_documents_node(grader: Grader):
     # RunnableLambda.batch runs the calls concurrently, returns verdicts in
     # input order, and keeps each call nested under this node in LangSmith.
@@ -105,9 +126,14 @@ def make_grade_documents_node(grader: Grader):
     def grade_documents(state: AgentState) -> dict:
         question, query = state["question"], state["search_query"]
         documents = state["documents"]
-        verdicts = (
-            grade_many.batch([(question, query, doc) for doc in documents]) if documents else []
-        )
-        return {"documents": [doc for doc, ok in zip(documents, verdicts) if ok]}
+        # A chunk found by one part of a compound question is judged against
+        # that part (retrieve tags it); the tag is dropped afterwards.
+        jobs = [
+            (part, part, doc) if (part := doc.metadata.get(RETRIEVED_FOR)) else (question, query, doc)
+            for doc in documents
+        ]
+        verdicts = grade_many.batch(jobs) if documents else []
+        kept = [untagged(doc) for doc, ok in zip(documents, verdicts) if ok]
+        return {"documents": kept}
 
     return grade_documents

@@ -45,6 +45,8 @@ def test_urls_carry_the_documented_parameters():
         "wss://api.deepgram.com/v2/listen?model=flux-general-en&encoding=linear16"
         "&sample_rate=16000&eot_threshold=0.7&eot_timeout_ms=5000"
     )
+    with_terms = stt_url("flux-general-en", 16000, 0.7, 5000, keyterms=["NTC", "Asha Rao"])
+    assert with_terms.endswith("&keyterm=NTC&keyterm=Asha+Rao")  # repeated, one per term
     assert tts_url("flux-meena-en", 24000) == (
         "wss://api.deepgram.com/v2/speak?model=flux-meena-en&encoding=linear16&sample_rate=24000"
     )

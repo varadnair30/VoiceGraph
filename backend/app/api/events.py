@@ -136,6 +136,8 @@ class TurnTelemetry:
         elif node == "retrieve":
             self._retrieved = len(update["documents"])
             detail = {"query": update["search_query"], "chunks": self._retrieved}
+            if update.get("sub_questions"):
+                detail["parts"] = update["sub_questions"]  # searched one by one
         elif node == "grade_documents":
             detail = {"relevant": len(update["documents"]), "of": self._retrieved}
         elif node == "transform_query":

@@ -62,7 +62,7 @@ invent subjects) and two explicit rules (probe: 10 cases x 2 runs):
   "unclear" verdict is overruled when the question contains no vague
   reference at all (it/this/they/"the second one"...).
 
-Stage 6, third live session — two more jobs for the same call:
+Stage 6, third live session — more jobs for the same call:
   4. SMALL TALK. "Okay. Got it." was asked "what would you like to know more
      about?", "That will be all. Thank you." got "what do you mean by 'that
      will be all'?". Thanks, acknowledgements and greetings now get a short
@@ -75,6 +75,13 @@ Stage 6, third live session — two more jobs for the same call:
      the question, not the model): `web_search_approved` starts True, the
      rewrite drops the request, the documents are searched first, and the
      gate passes straight to the web if they don't answer it.
+  6. COMPOUND QUESTIONS. "What happens if I fail the assessment, and what if
+     I don't accept the offer?" searched as one sentence found 1 relevant
+     chunk in 3 searches. The model now also lists the separate PARTS
+     (at most 3); retrieve searches each on the first pass. First messages
+     are only sent to the model when they look compound (might_be_compound:
+     two "?", "and what/how/if...", or 25+ words) — a long voice question
+     costs one call, a short one still none.
 """
 
 import re
@@ -109,6 +116,11 @@ SMALL_TALK_WORDS = re.compile(
     r"\b(?:thanks|thank|okay|ok|got it|great|cool|perfect|awesome|nice|alright|hi|hello|hey|cheers)\b",
     re.IGNORECASE,
 )
+_COMPOUND = re.compile(
+    r"\b(?:and|also|plus)\b[^.?!]{0,40}?\b(?:what|how|why|when|where|who|which|whether|if|can|could|do|does|is|are)\b",
+    re.IGNORECASE,
+)
+MAX_PARTS = 3
 _ASKS_SOMETHING = re.compile(
     r"\b(?:what|how|why|when|where|who|whom|which|whose|explain|tell|summari[sz]e|describe|list"
     r"|define|compare|show|find|search|check)\b",
@@ -144,7 +156,11 @@ CONTEXTUALIZE_PROMPT = (
     "question — a new topic doesn't inherit the previous turn's document. If the "
     "user asks you to search the web or look something up online, leave that request "
     "out and keep just the question. If it already stands alone, keep it unchanged. "
-    "Do not answer it."
+    "Do not answer it.\n"
+    "4. If it is clear and asks two or more SEPARATE things (e.g. 'what happens if I "
+    "fail the test, and what if I decline the offer?'), also list each one as its own "
+    "standalone question in `parts` (at most 3). One question — even a long one — has "
+    "no parts."
 )
 
 FALLBACK_CLARIFICATION = "Could you tell me a bit more about what you're asking?"
@@ -169,6 +185,10 @@ class Contextualized(BaseModel):
     question: str = Field(
         default="",
         description="If clear: the question rewritten to stand alone (unchanged if it already does)",
+    )
+    parts: list[str] = Field(
+        default_factory=list,
+        description="If it asks several separate things: each as a standalone question; else empty",
     )
 
 
@@ -198,6 +218,10 @@ def could_be_small_talk(question: str) -> bool:
     """GUARD: short, no "?", no question word. Anything else is searched,
     whatever the model says."""
     return len(question.split()) <= 12 and "?" not in question and not _ASKS_SOMETHING.search(question)
+
+
+def might_be_compound(question: str) -> bool:
+    return question.count("?") >= 2 or len(question.split()) >= 25 or bool(_COMPOUND.search(question))
 
 
 def might_be_small_talk(question: str) -> bool:
@@ -240,14 +264,19 @@ def make_contextualize_question_node(contextualizer: Contextualizer, history_tur
         history = recent_history(earlier, history_turns)
         clarification = ""
         small_talk = False
+        parts: list[str] = []
         web_requested = asks_for_web(question)
-        if history or might_be_vague(question) or might_be_small_talk(question) or web_requested:
+        if (history or might_be_vague(question) or might_be_small_talk(question) or web_requested
+                or might_be_compound(question)):
             result = contextualizer(question, history)
             if result.is_small_talk and could_be_small_talk(question):
                 small_talk = True
                 clarification = result.reply.strip() or FALLBACK_SMALL_TALK
             elif result.is_clear:
                 question = plain_filenames(result.question.strip() or question)
+                parts = [plain_filenames(p.strip()) for p in result.parts if p.strip()][:MAX_PARTS]
+                if len(parts) < 2:
+                    parts = []  # one part is just the question
             elif not might_be_vague(question):
                 # GUARD: "unclear" needs evidence IN the question — a vague
                 # reference. Without one, the model's verdict is overruled and
@@ -265,6 +294,7 @@ def make_contextualize_question_node(contextualizer: Contextualizer, history_tur
             "generation_retries": 0,
             "web_search_approved": web_requested and not small_talk,
             "small_talk": small_talk,
+            "sub_questions": parts,
         }
 
     return contextualize_question

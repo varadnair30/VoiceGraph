@@ -296,6 +296,24 @@ def drop_collection(client: QdrantClient, collection: str) -> None:
     client.delete_collection(collection)
 
 
+def stored_texts(client: QdrantClient, limit: int = 5000) -> list[str]:
+    """The text of (up to `limit`) stored chunks — for voice keyterms."""
+    texts: list[str] = []
+    offset = None
+    while len(texts) < limit:
+        points, offset = client.scroll(
+            settings.qdrant_collection,
+            limit=min(1000, limit - len(texts)),
+            offset=offset,
+            with_payload=["page_content"],
+            with_vectors=False,
+        )
+        texts += [str((point.payload or {}).get("page_content", "")) for point in points]
+        if offset is None:
+            break
+    return texts
+
+
 def _stored_ids(client: QdrantClient) -> set[str]:
     ids: set[str] = set()
     offset = None

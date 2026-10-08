@@ -8,6 +8,8 @@ FLUX STT  wss://api.deepgram.com/v2/listen?model=flux-general-en&encoding=linear
   Turn-taking is IN the model: EndOfTurn fires when Flux is confident the
   speaker finished (eot_threshold, default 0.7), or after eot_timeout_ms of
   silence. That's what starts the graph — no hand-rolled silence detection.
+  keyterm=... (repeated, up to 100) biases recognition toward the user's own
+  vocabulary: names, acronyms, product names (see keyterms.py).
   flux-general-en handles English in any accent (Indian English included);
   language hints exist only for the multilingual model.
 
@@ -43,11 +45,12 @@ class FluxError(RuntimeError):
 
 
 def stt_url(model: str, sample_rate: int, eot_threshold: float, eot_timeout_ms: int,
-            base: str = DEEPGRAM_WSS) -> str:
-    query = urlencode({
-        "model": model, "encoding": "linear16", "sample_rate": sample_rate,
-        "eot_threshold": eot_threshold, "eot_timeout_ms": eot_timeout_ms,
-    })
+            base: str = DEEPGRAM_WSS, keyterms: list[str] = ()) -> str:
+    query = urlencode([
+        ("model", model), ("encoding", "linear16"), ("sample_rate", sample_rate),
+        ("eot_threshold", eot_threshold), ("eot_timeout_ms", eot_timeout_ms),
+        *(("keyterm", term) for term in keyterms),
+    ])
     return f"{base}/v2/listen?{query}"
 
 
@@ -86,8 +89,9 @@ def _auth(api_key: str) -> dict:
 
 class FluxSTT:
     def __init__(self, api_key: str, *, model: str = "flux-general-en", sample_rate: int = 16000,
-                 eot_threshold: float = 0.7, eot_timeout_ms: int = 5000, base_url: str = DEEPGRAM_WSS):
-        self.url = stt_url(model, sample_rate, eot_threshold, eot_timeout_ms, base_url)
+                 eot_threshold: float = 0.7, eot_timeout_ms: int = 5000, base_url: str = DEEPGRAM_WSS,
+                 keyterms: list[str] = ()):
+        self.url = stt_url(model, sample_rate, eot_threshold, eot_timeout_ms, base_url, keyterms)
         self.api_key = api_key
         self.ws = None
 

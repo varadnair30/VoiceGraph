@@ -15,7 +15,7 @@ from pydantic import Field
 
 from app.graph.build import build_graph
 from app.graph.nodes.contextualize_question import Contextualized
-from app.graph.nodes.reflect import Reflection
+from app.graph.nodes.reflect import Reflection, overrule_false_rejection
 
 DOCS = [
     Document(
@@ -196,3 +196,33 @@ def test_clarify_turns_are_never_reflected():
 
     assert path == ["contextualize_question", "clarify"]
     assert critic.calls == []
+
+
+def rejection(*claims: str) -> Reflection:
+    return Reflection(critique="Not grounded.", unsupported_claims=list(claims), grounded=False)
+
+
+def test_a_rejection_quoting_only_gaps_is_overruled():
+    """Stage 6, live: "the letter doesn't say what happens if you don't
+    accept it" was rejected as unsupported — by a critique that agreed the
+    chunks say nothing about it."""
+    for claim in ("The offer letter doesn't say what happens if you don't accept it.",
+                  "I don't have enough information to compare them.",
+                  "The notice period for trainees is not specified."):
+        assert overrule_false_rejection(rejection(claim)).grounded is True
+
+
+def test_a_rejection_quoting_nothing_is_overruled():
+    """No claim to quote means a completeness or clarity gripe, not grounding."""
+    assert overrule_false_rejection(rejection()).grounded is True
+
+
+def test_a_rejection_quoting_a_real_claim_stands():
+    verdict = rejection("The maximum CTC could be 4,12,500.", "The letter doesn't say how bonuses are paid.")
+    assert overrule_false_rejection(verdict) == verdict
+    assert overrule_false_rejection(rejection("If you do not accept, the terms would not apply.")).grounded is False
+
+
+def test_the_guard_never_rejects_a_pass():
+    passed = Reflection(critique="", unsupported_claims=["anything"], grounded=True)
+    assert overrule_false_rejection(passed) == passed

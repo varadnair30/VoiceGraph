@@ -8,16 +8,21 @@ Run from the repo root (DEEPGRAM_API_KEY in .env; headphones recommended):
     uv run python backend/scripts/voice.py --mode streaming # speak while generating
     uv run python backend/scripts/voice.py --barge-in       # talk over it to interrupt (HEADPHONES)
 
-Speak; Flux decides when you've finished (no button). Ctrl+C quits.
+Speak; Flux decides when you've finished (no button). Say "bye" (or Ctrl+C) to quit.
 
 What happens per turn:
   - Flux STT's EndOfTurn starts the SAME graph chat.py and the API use
     (memory, clarify gate, both retry cycles, reflect, the web-search gate).
-  - If nothing has been said ~0.8s after you stop, a filler plays ("Let me
-    check your documents."); "Still looking." if it retries the search.
+  - The first search says "Let me check your documents."; later turns get a
+    short filler only if nothing has been said 3s after you stop
+    (VOICE_FILLER_DELAY_MS); "Still looking." if it retries the search.
   - verified mode (default) speaks only answers reflect accepted; streaming
     speaks sentences as they're generated and corrects itself aloud if needed.
-  - Off-topic questions end in a SPOKEN web-search proposal — answer yes/no.
+  - Off-topic questions end in a SPOKEN web-search proposal — answer yes or
+    no. "Search the web for ..." in the question itself skips the proposal
+    (your documents are still searched first).
+  - Speech recognition is told your documents' names and acronyms
+    (keyterms; VOICE_KEYTERMS adds your own), so "NTC" isn't heard as "MTC".
   - A [latency] line shows time to first sound and to the answer, measured
     from the moment Flux decided you'd finished speaking.
 
@@ -49,6 +54,7 @@ from app.api.server import production_runtime
 from app.config import settings
 from app.voice.audio import Microphone, Speaker
 from app.voice.deepgram import FluxSTT, FluxTTS
+from app.voice.keyterms import extract_keyterms, merge_keyterms
 from app.voice.output import FluxVoice, load_fillers, warm_up
 from app.voice.session import VoiceSession
 
@@ -78,6 +84,11 @@ async def main(args: argparse.Namespace) -> None:
 
     async with AsyncSqliteSaver.from_conn_string(settings.checkpoint_db) as saver:
         runtime = production_runtime(saver)  # same graph + data/ sync + web gate as the API
+        from_docs = extract_keyterms(runtime.chunk_texts()) if settings.voice_keyterms_from_docs else []
+        keyterms = merge_keyterms(settings.voice_keyterms, from_docs)
+        if keyterms:
+            shown = ", ".join(keyterms[:12]) + (f" (+{len(keyterms) - 12} more)" if len(keyterms) > 12 else "")
+            print(f"[voice] listening for: {shown}")
         thread_id = args.thread or (args.last and await latest_thread(saver)) or uuid.uuid4().hex[:8]
 
         async with FluxTTS(key, model=settings.voice_tts_model) as tts:
@@ -95,7 +106,7 @@ async def main(args: argparse.Namespace) -> None:
                 )
                 async with FluxSTT(
                     key, model=settings.voice_stt_model, eot_threshold=settings.voice_eot_threshold,
-                    eot_timeout_ms=settings.voice_eot_timeout_ms,
+                    eot_timeout_ms=settings.voice_eot_timeout_ms, keyterms=keyterms,
                 ) as stt, Microphone() as mic:
                     pump = asyncio.create_task(pump_microphone(mic, stt, voice, speaker, barge_in))
                     print(f"[memory] thread {thread_id}")

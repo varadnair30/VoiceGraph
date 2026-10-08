@@ -15,7 +15,7 @@ from app.config import settings
 from app.graph.build import build_graph
 from app.graph.nodes.contextualize_question import Contextualized
 from app.graph.nodes.reflect import Reflection
-from app.rag.ingest import AutoSync, EmbeddingModelMismatchError, ingest
+from app.rag.ingest import AutoSync, EmbeddingModelMismatchError, ingest, stored_texts
 from app.rag.parsers import DocumentParser, ParsedPage
 from app.rag.parsers.types import ParseError
 from app.rag.retriever import get_retriever
@@ -70,17 +70,14 @@ def counts(stats: dict) -> dict:
     return {key: stats[key] for key in ("files", "chunks", "added", "removed")}
 
 
-def stored_texts(client) -> list[str]:
-    points, _ = client.scroll(settings.qdrant_collection, limit=1000, with_payload=True)
-    return [point.payload["page_content"] for point in points]
-
-
 def test_first_sync_embeds_every_chunk(data_dir, client, embeddings):
     stats = run(data_dir, client, embeddings)
 
     assert counts(stats) == {"files": 2, "chunks": 7, "added": 7, "removed": 0}
     assert embeddings.embedded == 7
     assert len(stored_texts(client)) == 7
+    assert "Parking is free on weekends." in stored_texts(client)
+    assert len(stored_texts(client, limit=3)) == 3  # voice keyterms read at most `limit` chunks
 
 
 def test_rerun_without_changes_embeds_nothing_and_adds_no_duplicates(data_dir, client, embeddings):

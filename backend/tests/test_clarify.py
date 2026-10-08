@@ -17,6 +17,7 @@ from app.graph.nodes.contextualize_question import (
     Contextualized,
     contextualize_messages,
     asks_for_web,
+    might_be_compound,
     might_be_vague,
 )
 
@@ -286,3 +287,54 @@ def test_web_approval_still_resets_on_the_next_question():
     final, _ = run(graph, "and what is Y?", thread_id="t1")
 
     assert final["web_search_approved"] is False
+
+
+def compound(question: str, *parts: str) -> Contextualized:
+    return Contextualized(is_clear=True, question=question, parts=list(parts))
+
+
+@pytest.mark.parametrize(
+    ("question", "flagged"),
+    [
+        ("what happens if I fail the test, and what if I decline the offer?", True),
+        ("What is the notice period? Is it negotiable?", True),
+        ("what is the notice period and how is it calculated", True),
+        ("what is the notice period?", False),
+        ("can I leave immediately if I get another job offer?", False),
+        ("Okay so I want to know, like, let's say that if I accept the letter and then I am "
+         "asked to relocate to another city, then what will happen to my joining date", True),  # 25+ words
+    ],
+)
+def test_compound_prefilter(question, flagged):
+    assert might_be_compound(question) is flagged
+
+
+def test_each_part_of_a_compound_question_is_searched():
+    """Live: two questions searched as one sentence found 1 chunk in 3 searches."""
+    question = "what happens if I fail the test, and what if I decline the offer?"
+    contextualizer = ScriptedContextualizer(compound(
+        "What happens if I fail the test, and what happens if I decline the offer?",
+        "What happens if I fail the test?", "What happens if I decline the offer?",
+    ))
+    graph, retriever = make_graph(contextualizer)
+    final, _ = run(graph, question)
+
+    assert len(contextualizer.calls) == 1  # a first message, checked because it looks compound
+    assert retriever.seen_queries == ["What happens if I fail the test?", "What happens if I decline the offer?"]
+    assert final["documents"] == DOCS  # the same chunk from both searches, kept once
+    assert final["question"].startswith("What happens if I fail the test, and")  # answered as a whole
+
+
+def test_a_single_part_is_just_the_question_and_parts_never_carry_over():
+    contextualizer = ScriptedContextualizer(
+        compound("What is X and how is it used?", "What is X and how is it used?"),
+        compound("What is Y?", "What is Y?", "How is Y used?"),
+        clear("And Z?"),
+    )
+    graph, retriever = make_graph(contextualizer, InMemorySaver())
+    run(graph, "what is X and how is it used?", thread_id="t1")
+    run(graph, "what is Y, and how is it used?", thread_id="t1")
+    final, _ = run(graph, "and Z?", thread_id="t1")
+
+    assert retriever.seen_queries == ["What is X and how is it used?", "What is Y?", "How is Y used?", "And Z?"]
+    assert final["sub_questions"] == []

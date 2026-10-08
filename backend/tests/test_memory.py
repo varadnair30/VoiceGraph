@@ -233,3 +233,59 @@ def test_conversation_survives_a_restart(tmp_path):
     assert all(isinstance(doc, Document) for doc in restored["documents"])
     assert contents(final["messages"])[:2] == ["what is a conditional edge?", "answer 1"]
     assert contextualizer.calls[0][1] == ["what is a conditional edge?", "answer 1"]
+
+
+def test_parts_are_searched_on_the_first_pass_only():
+    """A retry searches the rewritten query, as for any question."""
+
+    class PartsContextualizer(StubContextualizer):
+        def __call__(self, question, history):
+            self.calls.append((question, []))
+            return Contextualized(is_clear=True, question="what is A, and what is B?",
+                                  parts=["what is A?", "what is B?"])
+
+    graph, retriever, _ = make_graph(
+        InMemorySaver(),
+        contextualizer=PartsContextualizer(),
+        grader_rule=lambda question, query, doc: query == "rewrite 1",
+        rewrites=["rewrite 1"],
+    )
+    ask(graph, "t1", "what is A, and what is B?")
+
+    assert retriever.seen_queries == ["what is A?", "what is B?", "rewrite 1"]
+
+
+def test_each_chunk_is_graded_against_the_part_that_found_it():
+    """Live: the acceptance clause, found by "what if I don't accept?", was
+    rejected when judged against the whole two-part question."""
+    a_doc = Document(page_content="A is the first thing.", metadata={"source": "a.md"})
+    b_doc = Document(page_content="B is the second thing.", metadata={"source": "b.md"})
+
+    class PartRetriever:
+        def invoke(self, query):
+            return [a_doc] if "A" in query else [b_doc]
+
+    class PartsContextualizer(StubContextualizer):
+        def __call__(self, question, history):
+            return Contextualized(is_clear=True, question="what is A, and what is B?",
+                                  parts=["what is A?", "what is B?"])
+
+    graded = []
+
+    def grader(question, query, doc):
+        graded.append((question, doc.page_content))
+        return doc.page_content.split()[0] in question  # relevant only to its own part
+
+    graph = build_graph(
+        model=RecordingChatModel(messages=replies("answer 1")),
+        grader_model=GenericFakeChatModel(messages=replies()),
+        retriever=PartRetriever(),
+        grader=grader,
+        contextualizer=PartsContextualizer(),
+        critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
+        checkpointer=InMemorySaver(),
+    )
+    final = ask(graph, "t1", "what is A, and what is B?")
+
+    assert sorted(graded) == [("what is A?", "A is the first thing."), ("what is B?", "B is the second thing.")]
+    assert final["documents"] == [a_doc, b_doc]  # both kept; the part tag is gone

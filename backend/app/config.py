@@ -102,6 +102,11 @@ class Settings(BaseSettings):
     voice_eot_timeout_ms: int = Field(default=5000, ge=500, le=60000)  # silence that forces end of turn
     voice_filler_delay_ms: int = Field(default=3000, ge=0)  # silence before a later-turn filler
     voice_fillers_dir: str = ".voicegraph/fillers"
+    # Words speech recognition should expect (app/voice/keyterms.py): your own,
+    # comma-separated, plus — unless turned off — names and acronyms found in
+    # the documents. Both are sent to Deepgram with the audio.
+    voice_keyterms: str = ""
+    voice_keyterms_from_docs: bool = True
 
     # API server (Stage 5)
     # Localhost by default: there's no auth yet, and every request spends
