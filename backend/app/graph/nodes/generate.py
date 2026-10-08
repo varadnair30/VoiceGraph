@@ -54,12 +54,17 @@ SYSTEM_PROMPT = (
 # the CTC" against a letter that never says "CTC", gpt-4o added the learning
 # incentive to the gross and announced a "maximum CTC" in 3/3 first drafts,
 # with this rule in the SYSTEM prompt. The critic caught it every time, at the
-# cost of a regeneration.
+# cost of a regeneration. Wording matters both ways: an unconditional "say
+# they don't use that term" made plain answers end with "This is the term used
+# in the provided context."; an "only if never mentioned" version made it
+# refuse paraphrases. This one: clean on 5 everyday questions (2 runs each)
+# and 3/3 first drafts honest on the CTC question.
 OWN_TERMS_INSTRUCTION = (
     "If the question uses a term the chunks don't use (for example a different "
-    "name for an amount), do not guess how it relates to what they say and do "
-    "not calculate one: answer with what the chunks state, in their own words, "
-    "and say they don't use that term."
+    "name for an amount), never work out a figure for it and never guess how it "
+    "relates to what they say: give what the chunks state, in their own words, "
+    "and say they don't use that term. When the question only puts something the "
+    "chunks do describe in everyday words, answer normally, with no remarks about wording."
 )
 
 # Added to the PROMPT only when the chunks come from the web. A general
