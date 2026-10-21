@@ -12,8 +12,12 @@ the web search is a stub that is never called: a question that ends at the
 web-search gate is scored as "web_gate" right there.
 
 Cost: ~32 questions x ~4 LLM calls, a few US cents per run; embeddings of the
-sample documents are paid once (reused while they don't change). In embedded
-Qdrant mode, stop serve.py / chat.py first (one process per storage folder).
+sample documents are paid once (reused while they don't change).
+
+Its vectors live in their OWN embedded Qdrant folder (.voicegraph/eval/qdrant),
+never .qdrant_local: an embedded folder can be opened by one process at a
+time, so sharing it meant stopping serve.py / voice.py before every eval run
+(seen in practice). Now it runs alongside them, and can't touch your index.
 """
 
 import os
@@ -27,6 +31,8 @@ WORK = ROOT / ".voicegraph" / "eval"
 # Isolation BEFORE the app reads its settings (load_dotenv never overrides these).
 os.environ.update({
     "DATA_DIR": str(WORK / "data"),
+    "QDRANT_MODE": "local",
+    "QDRANT_LOCAL_PATH": str(WORK / "qdrant"),
     "QDRANT_COLLECTION": "voicegraph_eval",
     "PARSE_CACHE_DIR": str(WORK / "parse_cache"),
     "CORPUS_FILE": str(WORK / "corpus.json"),

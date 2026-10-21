@@ -132,8 +132,9 @@ uv run python backend/scripts/eval.py --only compound followup -v
 uv run python backend/scripts/eval.py --min-pass 0.9   # exit 1 below 90%
 ```
 
-It never touches your `data/`: documents, Qdrant collection, parse cache and
-corpus description live under `.voicegraph/eval/`; parsing is local; the web
+It never touches your `data/`: documents, its own embedded Qdrant folder, parse
+cache and corpus description live under `.voicegraph/eval/` — so it also runs
+while `serve.py` or `voice.py` hold `.qdrant_local`. Parsing is local; the web
 search is a stub (a run that reaches the gate is scored there). Each run
 writes a JSON report to `.voicegraph/eval/results/`.
 
