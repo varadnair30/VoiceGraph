@@ -138,14 +138,13 @@ while `serve.py` or `voice.py` hold `.qdrant_local`. Parsing is local; the web
 search is a stub (a run that reaches the gate is scored there). Each run
 writes a JSON report to `.voicegraph/eval/results/`.
 
-Latest: 30–31/32. Known gaps it keeps visible: "what is my monthly in-hand
-salary?" offers a web search instead of saying the documents only state a
-gross figure; "what is that thing where the graph decides where to go next?"
-is sometimes asked back. Its first runs found three real bugs, fixed: a chunk
-found by both parts of a compound question was graded against only the
+Latest: 32/32 (twice in a row). Its runs found and fixed five real issues: a
+chunk found by both parts of a compound question was graded against only the
 first; rewriting a first message could drop the second half of a two-part
-question; "what is my CTC?" refused instead of giving the gross the
-documents do state.
+question; "what is my CTC?" refused instead of giving the gross the documents
+do state; "what is that thing where the graph decides…?" was sometimes asked
+back; "what is my monthly in-hand salary?" ended at the web-search offer
+instead of saying the documents only give a gross figure.
 
 ## Memory backends (Stage 8)
 

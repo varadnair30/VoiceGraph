@@ -62,12 +62,16 @@ Grader = Callable[[str, str, Document], bool]
 # strict prompt found none). One drifted rewrite of a vague opener ("what is
 # it used for?") gets 1 chunk through — that question is stopped earlier,
 # by contextualize_question's clarity gate, before any search.
+# Stage 8 (eval set): "what is my monthly in-hand salary?" got 0 chunks — the
+# gross-pay figure didn't count — and ended at the web-search offer, instead
+# of "the documents state a gross of X, not an in-hand figure". Second example.
 GRADER_PROMPT = (
     "You grade whether a retrieved document chunk is relevant to the USER'S "
     "QUESTION. It is relevant only if it contains information that directly "
     "helps answer that question. That includes a rule, condition or term the "
     "answer depends on, even when it doesn't use the question's words (e.g. a "
-    "notice-period clause answers 'can I quit straight away?'). Being about the "
+    "notice-period clause answers 'can I quit straight away?', and a gross-pay "
+    "figure helps answer 'what is my in-hand salary?'). Being about the "
     "same general subject, or sharing words with it, is NOT enough. You may also "
     "see the search query "
     "that retrieved the chunk: a rewrite of the question. Treat it only as a "
