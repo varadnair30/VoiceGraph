@@ -56,9 +56,15 @@ export type ChatMessage = {
 
 export type ThreadSummary = {
   thread_id: string;
-  title: string;
+  title: string; // the name you gave it, else its first question
+  renamed?: boolean;
   turns: number;
   updated_at: string | null;
+};
+
+export type BulkDeleteResult = {
+  deleted: string[];
+  skipped: { thread_id: string; code: string; message: string }[];
 };
 
 export type ThreadDetail = {

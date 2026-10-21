@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { answerGate, ApiError, ask, deleteThread, getThread, listThreads } from "../api/client";
+import { answerGate, ApiError, ask, deleteThreads, getThread, listThreads, renameThread } from "../api/client";
 import type { ChatMessage, StreamEvent, ThreadSummary } from "../api/types";
 import type { VoiceEvent } from "../voice/voiceClient";
 import { applyEvent, startTurn, type Turn } from "./turn";
@@ -197,17 +197,44 @@ export function useConversation() {
     setNotice(null);
   }, [setTurn, adoptThread]);
 
+  /** Delete one or several conversations; anything in use is skipped and reported. */
   const remove = useCallback(
-    async (id: string) => {
+    async (ids: string[]) => {
       try {
-        await deleteThread(id);
-        if (id === threadRef.current) startNew();
+        const result = await deleteThreads(ids);
+        if (threadRef.current && result.deleted.includes(threadRef.current)) startNew();
+        if (result.skipped.length) {
+          const busy = result.skipped.filter((s) => s.code === "thread_busy").length;
+          setNotice(
+            busy
+              ? `${busy} conversation${busy > 1 ? "s are" : " is"} still in use (an answer or a voice session) and ${busy > 1 ? "weren't" : "wasn't"} deleted.`
+              : `${result.skipped.length} conversation${result.skipped.length > 1 ? "s were" : " was"} already gone.`,
+          );
+        }
         refreshThreads();
+        return result;
       } catch (error) {
         setNotice(error instanceof Error ? error.message : String(error));
+        return null;
       }
     },
     [refreshThreads, startNew],
+  );
+
+  /** Rename in place: the list keeps its order (only new messages move a conversation up). */
+  const rename = useCallback(
+    async (id: string, title: string | null) => {
+      const name = title?.trim() || null;
+      setThreads((list) => list.map((t) => (t.thread_id === id && name ? { ...t, title: name, renamed: true } : t)));
+      try {
+        const saved = await renameThread(id, name);
+        setThreads((list) => list.map((t) => (t.thread_id === id ? { ...t, title: saved.title, renamed: saved.renamed } : t)));
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : String(error));
+        refreshThreads(); // back to what the server has
+      }
+    },
+    [refreshThreads],
   );
 
   const busy = turn?.phase === "running";
@@ -223,6 +250,7 @@ export function useConversation() {
     select,
     startNew,
     remove,
+    rename,
     refreshThreads,
     voiceEvent,
     adoptThread,

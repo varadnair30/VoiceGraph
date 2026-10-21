@@ -1,5 +1,5 @@
 import { readSSE } from "./sse";
-import type { DocumentInfo, ProgressEvent, StreamEvent, ThreadDetail, ThreadSummary } from "./types";
+import type { BulkDeleteResult, DocumentInfo, ProgressEvent, StreamEvent, ThreadDetail, ThreadSummary } from "./types";
 
 export const API = "/api";
 
@@ -62,6 +62,22 @@ export const answerGate = (threadId: string, approved: boolean, onEvent: (e: Str
 export const listThreads = () => json<{ threads: ThreadSummary[] }>("/threads").then((r) => r.threads);
 export const getThread = (id: string) => json<ThreadDetail>(`/threads/${id}`);
 export const deleteThread = (id: string) => json<{ deleted: string }>(`/threads/${id}`, { method: "DELETE" });
+
+/** Several at once; busy or unknown ones come back in `skipped`, not as an error. */
+export const deleteThreads = (ids: string[]) =>
+  json<BulkDeleteResult>("/threads/delete", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ thread_ids: ids }),
+  });
+
+/** null or "" goes back to the automatic title (the first question). */
+export const renameThread = (id: string, title: string | null) =>
+  json<{ thread_id: string; title: string; renamed: boolean }>(`/threads/${id}`, {
+    method: "PATCH",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ title }),
+  });
 
 export const listDocuments = () => json<{ documents: DocumentInfo[] }>("/documents").then((r) => r.documents);
 

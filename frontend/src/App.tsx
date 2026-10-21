@@ -48,6 +48,7 @@ export default function App() {
           chat.startNew();
         }}
         onDelete={chat.remove}
+        onRename={chat.rename}
         onDocuments={() => setShowDocuments((open) => !open)}
       />
 

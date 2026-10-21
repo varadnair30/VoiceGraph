@@ -169,6 +169,72 @@ textarea {
   max-width: 100%;
 }
 
+.threads-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 24px;
+}
+.threads-head label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.thread {
+  position: relative;
+  gap: 4px;
+}
+.thread.selected {
+  background: var(--user);
+}
+.thread .pick {
+  margin-left: 8px;
+  flex: none;
+}
+.thread input.rename {
+  flex: 1;
+  min-width: 0;
+  margin: 4px;
+  padding: 6px 8px;
+}
+.menu-anchor {
+  position: relative;
+  flex: none;
+}
+.menu {
+  position: absolute;
+  right: 0;
+  top: 100%;
+  z-index: 5;
+  min-width: 130px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.15);
+  padding: 4px;
+}
+.menu button {
+  border: none;
+  background: transparent;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 6px;
+}
+.menu button:hover,
+.menu button:focus-visible {
+  background: var(--bg);
+}
+.menu .danger {
+  color: #c53030;
+}
+button.danger-button {
+  background: #c53030;
+  border-color: #c53030;
+  color: #fff;
+}
+
 .chat {
   display: flex;
   flex-direction: column;
