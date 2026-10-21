@@ -105,6 +105,13 @@ VAGUE_REFERENCE = re.compile(
 # that true?", "explain that") or at the end ("what about that?") — not as
 # grammar joining a description to a noun ("a node that routes").
 BARE_THAT = re.compile(r"^\W*(?:\w+\W+){0,2}that\b|\bthat\W*$", re.IGNORECASE)
+# ...but not when the question says right away what "that" is: "that thing
+# WHERE the graph decides…", "that rule ABOUT notice". Eval set: "what is that
+# thing where the graph decides where to go next?" was sometimes asked back.
+DESCRIBED_THAT = re.compile(
+    r"\bthat\s+(?=\w+(?:\s+\w+)?\s+(?:where|which|who|whom|whose|when|about|for|of|on|in|from|with)\b)",
+    re.IGNORECASE,
+)
 # The user asking for the web in so many words — the approval is THEIRS.
 # Narrow on purpose: "check if online payments are allowed" is not one.
 WEB_REQUEST = re.compile(
@@ -207,7 +214,7 @@ def plain_filenames(text: str) -> str:
 
 
 def might_be_vague(question: str) -> bool:
-    return bool(VAGUE_REFERENCE.search(question) or BARE_THAT.search(question))
+    return bool(VAGUE_REFERENCE.search(question) or BARE_THAT.search(DESCRIBED_THAT.sub("", question)))
 
 
 def asks_for_web(question: str) -> bool:

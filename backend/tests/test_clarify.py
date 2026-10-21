@@ -175,6 +175,10 @@ def test_clarify_turn_does_not_report_the_previous_turns_documents():
         ("what is a node that routes?", False),  # "that" as grammar: not checked at all
         ("what is the clause that covers notice?", False),
         ("how does that work?", True),
+        ("explain that in simple words", True),  # "in simple words" doesn't say what "that" is
+        ("is that what the letter says?", True),
+        ("what is that thing where the graph decides where to go next?", False),  # it describes itself
+        ("is that rule about notice periods strict?", False),
         ("what is a checkpointer?", False),
         ("Hello, VoiceGraph!", False),
         ("is Italy in Europe?", False),  # word boundaries: "It" inside "Italy" doesn't count
