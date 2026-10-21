@@ -379,3 +379,53 @@ async def test_progress_hub_replays_the_current_state_then_streams_live():
     await asyncio.sleep(0.05)
     task.cancel()
     assert late == []  # a finished sync leaves nothing to replay
+
+
+async def test_a_conversation_can_be_renamed_without_moving_it(tmp_path):
+    async with running_app(factory(), tmp_path / "db") as (_, client):
+        older = (await stream(client, "/chat", {"question": "first question"}))[0]["thread_id"]
+        newer = (await stream(client, "/chat", {"question": "second question"}))[0]["thread_id"]
+        renamed = await client.patch(f"/threads/{older}", json={"title": "  Leave   policy  "})
+        listed = (await client.get("/threads")).json()["threads"]
+        cleared = await client.patch(f"/threads/{older}", json={"title": ""})
+        after_clear = (await client.get("/threads")).json()["threads"]
+        too_long = await client.patch(f"/threads/{older}", json={"title": "x" * 81})
+        missing = await client.patch("/threads/nope", json={"title": "x"})
+
+    assert renamed.json() == {"thread_id": older, "title": "Leave policy", "renamed": True}
+    assert [(t["thread_id"], t["title"], t["renamed"]) for t in listed] == [
+        (newer, "second question", False),
+        (older, "Leave policy", True),  # renaming is not activity: still second
+    ]
+    assert cleared.json() == {"thread_id": older, "title": "first question", "renamed": False}
+    assert after_clear[1]["title"] == "first question"
+    assert too_long.status_code == 422 and too_long.json()["detail"]["code"] == "title_too_long"
+    assert missing.status_code == 404
+
+
+async def test_names_are_kept_with_the_conversations(tmp_path):
+    """Same database as the checkpoints: a restarted server still has them."""
+    async with running_app(factory(), tmp_path / "db") as (_, client):
+        thread_id = (await stream(client, "/chat", {"question": "q"}))[0]["thread_id"]
+        await client.patch(f"/threads/{thread_id}", json={"title": "Kept"})
+    async with running_app(factory(), tmp_path / "db") as (_, client):
+        listed = (await client.get("/threads")).json()["threads"]
+
+    assert listed[0]["title"] == "Kept"
+
+
+async def test_several_conversations_are_deleted_at_once_and_busy_ones_are_skipped(tmp_path):
+    async with running_app(factory(), tmp_path / "db") as (app, client):
+        ids = [(await stream(client, "/chat", {"question": f"q{i}"}))[0]["thread_id"] for i in range(3)]
+        await client.patch(f"/threads/{ids[0]}", json={"title": "Named"})
+        app.state.registry.hold(ids[2])  # e.g. a voice session is using it
+        result = (await client.post("/threads/delete", json={"thread_ids": [ids[0], ids[1], "nope", ids[2], ids[0]]})).json()
+        app.state.registry.release(ids[2])
+        listed = [t["thread_id"] for t in (await client.get("/threads")).json()["threads"]]
+        names = await app.state.titles.get(ids)
+        empty = await client.post("/threads/delete", json={"thread_ids": []})
+
+    assert result["deleted"] == [ids[0], ids[1]]
+    assert [(s["thread_id"], s["code"]) for s in result["skipped"]] == [("nope", "thread_not_found"), (ids[2], "thread_busy")]
+    assert listed == [ids[2]] and names == {}  # the deleted one's name went with it
+    assert empty.status_code == 422

@@ -184,8 +184,10 @@ No login yet: run it on your own machine only.
 | `POST /chat` `{question, thread_id?}` | SSE stream of one turn |
 | `POST /threads/{id}/resume` `{approved: bool}` | SSE stream of the rest of a turn paused at the web-search gate |
 | `GET /threads/{id}` | history, `pending` gate proposal (re-render after a reload), `last` answer, `running` |
-| `GET /threads` | recent conversations, newest first: `thread_id`, `title` (first question), `turns`, `updated_at` |
-| `DELETE /threads/{id}` | forget a conversation |
+| `GET /threads` | recent conversations, newest first: `thread_id`, `title` (your name, else the first question), `renamed`, `turns`, `updated_at` |
+| `DELETE /threads/{id}` | forget a conversation (and its name) |
+| `POST /threads/delete` `{thread_ids}` | forget several at once; busy or unknown ones are skipped and listed |
+| `PATCH /threads/{id}` `{title}` | rename (blank/null → back to the first question); stored next to the conversations, never reorders the list |
 | `WS /voice?thread_id=&barge_in=` | browser voice: mic PCM in; TTS PCM, captions and turn events out (`backend/app/voice/web.py`) |
 | `GET /documents/progress` | SSE: `{stage: parsing (done/total pages) \| describing \| embedding \| done, file}` while documents sync |
 | `GET /health` | |

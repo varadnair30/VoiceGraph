@@ -4,7 +4,9 @@
     POST /threads/{id}/resume    {approved: bool}        -> SSE stream of the rest of a paused turn
     GET  /threads/{id}                                   -> history + pending web-search gate
     GET  /threads                                        -> recent conversations, newest first (Stage 7)
+    PATCH /threads/{id}           {title}                -> rename (null/blank: back to the first question)
     DELETE /threads/{id}                                 -> forget a conversation (Stage 7)
+    POST /threads/delete          {thread_ids: [...]}    -> forget several; busy/missing ones are skipped, named
     GET  /health
     WS   /voice?thread_id=&barge_in=   browser voice: mic PCM in, TTS PCM + turn events out (Stage 7, app/voice/web.py)
 
@@ -67,6 +69,7 @@ from sse_starlette import EventSourceResponse
 
 from app.api.events import TurnTelemetry, summarize_state
 from app.api.progress import ProgressHub
+from app.api.titles import MAX_TITLE, ThreadTitles, clean_title, titles_for
 from app.config import settings
 from app.memory import describe, open_async_checkpointer
 from app.rag.documents import DocumentError, DocumentService
@@ -99,6 +102,14 @@ class ChatRequest(BaseModel):
 
 class DescriptionRequest(BaseModel):
     description: str | None = None  # null/empty clears it
+
+
+class RenameRequest(BaseModel):
+    title: str | None = None  # null or blank: back to the automatic title
+
+
+class BulkDeleteRequest(BaseModel):
+    thread_ids: list[str] = Field(min_length=1, max_length=200)
 
 
 class ResumeRequest(BaseModel):
@@ -174,13 +185,23 @@ class RunRegistry:
         await asyncio.gather(*self._running.values(), return_exceptions=True)
 
 
-TITLE_CHARS = 80
+def auto_title(messages: list) -> str | None:
+    """A conversation's automatic title: its first question, shortened."""
+    questions = [m.content for m in messages if m.type == "human"]
+    if not questions:
+        return None
+    first = questions[0]
+    return first if len(first) <= MAX_TITLE else first[: MAX_TITLE - 1] + "…"
 
 
-async def list_threads(checkpointer: BaseCheckpointSaver, limit: int = 50, scan: int = 5000) -> list[dict]:
+async def list_threads(
+    checkpointer: BaseCheckpointSaver, titles: ThreadTitles | None = None, limit: int = 50, scan: int = 5000
+) -> list[dict]:
     """Recent conversations, newest first. Checkpoint ids are time-ordered,
     so the first checkpoint seen for a thread is its latest state; its saved
-    messages give the title (the first question) without loading each thread."""
+    messages give the title (the first question) without loading each thread.
+    A name the user gave it (app/api/titles.py) replaces that title — and
+    never changes the order: only new messages do."""
     threads: dict[str, dict] = {}
     async for item in checkpointer.alist(None, limit=scan):
         configurable = item.config["configurable"]
@@ -188,18 +209,21 @@ async def list_threads(checkpointer: BaseCheckpointSaver, limit: int = 50, scan:
         if thread_id in threads or configurable.get("checkpoint_ns"):
             continue
         messages = item.checkpoint.get("channel_values", {}).get("messages", [])
-        questions = [m.content for m in messages if m.type == "human"]
-        if not questions:
+        title = auto_title(messages)
+        if title is None:
             continue  # nothing asked yet
-        title = questions[0] if len(questions[0]) <= TITLE_CHARS else questions[0][: TITLE_CHARS - 1] + "…"
         threads[thread_id] = {
             "thread_id": thread_id,
             "title": title,
-            "turns": len(questions),
+            "renamed": False,
+            "turns": sum(m.type == "human" for m in messages),
             "updated_at": item.checkpoint.get("ts"),
         }
         if len(threads) >= limit:
             break
+    if titles is not None:
+        for thread_id, title in (await titles.get(list(threads))).items():
+            threads[thread_id].update(title=title, renamed=True)
     return list(threads.values())
 
 
@@ -279,6 +303,8 @@ def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str
         async with open_async_checkpointer(checkpoint_db, database_url) as checkpointer:
             runtime = factory(checkpointer)
             app.state.checkpointer = checkpointer
+            app.state.titles = titles_for(checkpointer)
+            await app.state.titles.setup()
             app.state.progress = runtime.progress or ProgressHub()
             app.state.progress.bind(asyncio.get_running_loop())
             app.state.graph = runtime.graph
@@ -416,17 +442,51 @@ def create_app(runtime_factory: RuntimeFactory | None = None, checkpoint_db: str
 
     @app.get("/threads")
     async def threads(request: Request, limit: int = 50) -> dict:
-        return {"threads": await list_threads(request.app.state.checkpointer, limit=max(1, min(limit, 200)))}
+        state = request.app.state
+        return {"threads": await list_threads(state.checkpointer, state.titles, limit=max(1, min(limit, 200)))}
+
+    async def forget(state, thread_id: str) -> HTTPException | None:
+        """Delete one conversation and its name; returns why it couldn't be."""
+        if state.registry.is_running(thread_id):
+            return api_error(409, "thread_busy", f"Thread {thread_id} is still running a turn.")
+        snapshot = await state.graph.aget_state(thread_config(thread_id))
+        if not snapshot.values:
+            return api_error(404, "thread_not_found", f"No conversation with id {thread_id}.")
+        await state.checkpointer.adelete_thread(thread_id)
+        await state.titles.delete([thread_id])
+        return None
 
     @app.delete("/threads/{thread_id}")
     async def delete_thread(thread_id: str, request: Request) -> dict:
-        if request.app.state.registry.is_running(thread_id):
-            raise api_error(409, "thread_busy", f"Thread {thread_id} is still running a turn.")
-        snapshot = await request.app.state.graph.aget_state(thread_config(thread_id))
+        if (problem := await forget(request.app.state, thread_id)) is not None:
+            raise problem
+        return {"deleted": thread_id}
+
+    @app.post("/threads/delete")
+    async def delete_threads(body: BulkDeleteRequest, request: Request) -> dict:
+        deleted, skipped = [], []
+        for thread_id in dict.fromkeys(body.thread_ids):  # each once, in order
+            problem = await forget(request.app.state, thread_id)
+            if problem is None:
+                deleted.append(thread_id)
+            else:
+                skipped.append({"thread_id": thread_id, **problem.detail})
+        return {"deleted": deleted, "skipped": skipped}
+
+    @app.patch("/threads/{thread_id}")
+    async def rename_thread(thread_id: str, body: RenameRequest, request: Request) -> dict:
+        state = request.app.state
+        snapshot = await state.graph.aget_state(thread_config(thread_id))
         if not snapshot.values:
             raise api_error(404, "thread_not_found", f"No conversation with id {thread_id}.")
-        await request.app.state.checkpointer.adelete_thread(thread_id)
-        return {"deleted": thread_id}
+        title = clean_title(body.title)
+        if title is not None and len(title) > MAX_TITLE:
+            raise api_error(422, "title_too_long", f"A name can be at most {MAX_TITLE} characters.")
+        if title is None:
+            await state.titles.delete([thread_id])
+            return {"thread_id": thread_id, "title": auto_title(snapshot.values.get("messages", [])), "renamed": False}
+        await state.titles.set(thread_id, title)
+        return {"thread_id": thread_id, "title": title, "renamed": True}
 
     @app.get("/threads/{thread_id}")
     async def get_thread(thread_id: str, request: Request) -> dict:
