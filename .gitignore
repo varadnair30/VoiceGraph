@@ -27,3 +27,8 @@ Thumbs.db
 node_modules/
 frontend/dist/
 *.tsbuildinfo
+
+# Your own documents — never committed (sample documents live in evals/docs).
+# The folder itself is kept (startup refuses a missing data/), via .gitkeep.
+data/*
+!data/.gitkeep
