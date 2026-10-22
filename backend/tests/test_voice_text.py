@@ -24,6 +24,8 @@ from app.voice.text import (
         ("See web: https://example.org/au for more.", "See for more."),
         ("**Casual leave** is `12` days.", "Casual leave is 12 days."),
         ("The acme_policy.pdf document lists three plans [1].", "The acme policy document lists three plans."),
+        ("(1) The location is Mumbai. (2) The days aren't specified [1].", "The location is Mumbai. The days aren't specified."),
+        ("As section 3(1) says, notice is 30 days.", "As section 3(1) says, notice is 30 days."),
     ],
 )
 def test_answers_are_made_speakable(written, spoken):

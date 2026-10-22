@@ -32,6 +32,8 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
 
 
 _LIST_MARKER = re.compile(r"^\s*(?:\d+[.)]|[-*•])\s+")
+# "(1) Mumbai. (2) Not specified." inside a sentence — but not "section 3(1)".
+_INLINE_NUMBER = re.compile(r"(?:(?<=\s)|^)\(\d{1,2}\)\s+")
 
 
 def _lines_as_sentences(text: str) -> str:
@@ -62,6 +64,7 @@ def _spoken_filename(match: re.Match) -> str:
 def speakable(text: str) -> str:
     text = _FILENAME.sub(_spoken_filename, text)
     text = _lines_as_sentences(text.replace("₹", " rupees "))
+    text = _INLINE_NUMBER.sub("", text)
     text = _CITATION.sub("", text)
     text = _MULTI_CITATION.sub("", text)
     text = _URL.sub("", text)

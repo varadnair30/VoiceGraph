@@ -115,8 +115,11 @@ def make_generate_node(model: BaseChatModel):
         if parts:
             # Eval set: with both facts in one chunk, "PF contribution? And
             # gratuity eligibility?" sometimes got only the first part answered.
-            prompt += "\n\nThis question has several parts — answer each one: " + " ".join(
-                f"({i}) {part}" for i, part in enumerate(parts, start=1)
+            # No numbers: listed as "(1) … (2) …", the answer came back numbered
+            # the same way — odd on screen, and read aloud as "one… two…".
+            prompt += (
+                "\n\nThis question has several parts; answer each of them, in flowing "
+                "sentences with no numbering: " + " / ".join(parts)
             )
         web = [is_web_source(doc) for doc in state["documents"]]
         if web and all(web):
