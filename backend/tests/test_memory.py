@@ -94,6 +94,7 @@ def make_graph(
         max_retrieval_retries=2,
         history_turns=history_turns,
         checkpointer=checkpointer,
+        speculative_search=False,  # these tests read the retriever's exact query log
     )
     return graph, retriever, answer_model
 

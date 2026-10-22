@@ -146,6 +146,15 @@ do state; "what is that thing where the graph decides…?" was sometimes asked
 back; "what is my monthly in-hand salary?" ended at the web-search offer
 instead of saying the documents only give a gross figure.
 
+**Latency, measured with quality held fixed.** A plain follow-up is searched and
+graded *while* its rewrite (an LLM call) runs; when the rewrite comes back
+unchanged, that work is reused, otherwise it's dropped — so answers can't
+change. On 10 follow-ups (sample documents, A/B): reused 9/10, first word of
+the answer 3.5 s → 2.3 s (median). A similarity-score early exit for
+off-topic questions was measured and rejected: off-topic questions scored up
+to 0.14 while an answerable one ("what is my CTC?", rescued by a rephrase)
+scored 0.20 — too thin a margin to promise no lost answers.
+
 ## Memory backends (Stage 8)
 
 Conversations (LangGraph checkpoints) live in a SQLite file (`CHECKPOINT_DB`)

@@ -16,6 +16,10 @@ def make_retrieve_node(retriever):
     def retrieve(state: AgentState) -> dict:
         query = state["search_query"]
         parts = state.get("sub_questions") or []
+        prefetched = state.get("prefetched")
+        if prefetched and not parts and state.get("retrieval_retries", 0) == 0 and prefetched["question"] == query:
+            # Stage 8: already searched (and graded) while the rewrite ran.
+            return {"documents": [g["document"] for g in prefetched["graded"]], "search_query": query}
         if parts and state.get("retrieval_retries", 0) == 0:
             # Stage 6: a compound question, one search per part. Live, "what if
             # I fail the assessment, and what if I don't accept the offer?" as ONE

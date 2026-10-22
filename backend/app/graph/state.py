@@ -46,6 +46,11 @@ Stage 6: `small_talk` — this turn is thanks / "okay, got it" / a greeting:
          if I fail the test, and what if I decline the offer?"), each
          searched on its own on the FIRST retrieval pass; empty for a single
          question. Written every turn by `contextualize_question`. No reducer.
+Stage 8: `prefetched` — {"question", "graded": [{"document", "relevant"}]}:
+         the search + grading `contextualize_question` ran IN PARALLEL with
+         its own LLM call, on the user's words. Set only when the rewrite came
+         back unchanged, so the first retrieve + grade reuse it instead of
+         repeating it; grade_documents clears it. No reducer.
 
 This file grows ONE field at a time as stages land, so its git history
 tells the story of how the graph evolved.
@@ -80,3 +85,4 @@ class AgentState(TypedDict):
     web_search_approved: NotRequired[bool]
     small_talk: NotRequired[bool]
     sub_questions: NotRequired[list[str]]
+    prefetched: NotRequired[dict | None]

@@ -90,6 +90,7 @@ Stage 6, third live session — more jobs for the same call:
 """
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 
 from langchain_core.language_models.chat_models import BaseChatModel
@@ -286,17 +287,42 @@ def make_llm_contextualizer(
     return contextualize
 
 
-def make_contextualize_question_node(contextualizer: Contextualizer, history_turns: int):
+# Stage 8 (latency): search + grade the user's words WHILE the rewrite runs.
+# The rewrite is an LLM call (~1-3.5 s); when it comes back unchanged — 4/10
+# realistic follow-ups, and first messages that keep their words — retrieve and
+# grade_documents reuse the results instead of repeating ~1-1.5 s of work.
+# When it changed, the early results are dropped: answers are identical either
+# way. Not tried where they could never be reused (compound questions get
+# parts, web requests get rewritten).
+_SPECULATION = ThreadPoolExecutor(max_workers=4, thread_name_prefix="speculative-search")
+_LEAD = re.compile(r"^(?:\s*(?:okay|ok|so|and|uh|um|well)\b[\s,.!]*)+", re.IGNORECASE)
+
+
+def same_question(a: str, b: str) -> bool:
+    """Equal but for case, punctuation and a leading "okay/so/and"."""
+    norm = lambda text: " ".join(re.sub(r"[^a-z0-9 ]", " ", _LEAD.sub("", text).lower()).split())  # noqa: E731
+    return norm(a) == norm(b)
+
+
+def make_contextualize_question_node(
+    contextualizer: Contextualizer, history_turns: int, speculate: Callable[[str], list[dict]] | None = None
+):
     def contextualize_question(state: AgentState) -> dict:
         *earlier, latest = state["messages"]
-        question = latest.content
+        question = asked = latest.content
         history = recent_history(earlier, history_turns)
         clarification = ""
         small_talk = False
         parts: list[str] = []
+        early = None
         web_requested = asks_for_web(question)
-        if (history or might_be_vague(question) or might_be_small_talk(question) or web_requested
-                or might_be_compound(question)):
+        compound = might_be_compound(question)
+        if history or might_be_vague(question) or might_be_small_talk(question) or web_requested or compound:
+            # Only plain follow-ups: a vague question is usually asked back or
+            # rewritten, a compound one gets parts, a web request a new wording.
+            if speculate is not None and history and not (web_requested or compound or might_be_vague(question)
+                                                           or might_be_small_talk(question)):
+                early = _SPECULATION.submit(speculate, question)
             result = contextualizer(question, history)
             if result.is_small_talk and could_be_small_talk(question):
                 small_talk = True
@@ -319,7 +345,14 @@ def make_contextualize_question_node(contextualizer: Contextualizer, history_tur
                 pass
             else:
                 clarification = result.clarifying_question.strip() or FALLBACK_CLARIFICATION
+        prefetched = None
+        if early is not None and not (clarification or small_talk or parts) and same_question(asked, question):
+            try:
+                prefetched = {"question": question, "graded": early.result()}
+            except Exception:  # noqa: BLE001 — the early search failed: just search normally
+                prefetched = None
         return {
+            "prefetched": prefetched,
             "question": question,
             "search_query": question,
             "retrieval_retries": 0,

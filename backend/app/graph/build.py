@@ -81,6 +81,8 @@ All collaborators are injectable so tests stay fully offline:
     read at runtime, overridden by CORPUS_DESCRIPTION.
   - `searcher` (query -> list[Document]) enables the web-search gate; None
     (the default) keeps Stage 2's refusal at the retrieval cap.
+  - `speculative_search` (default on): search + grade a plain follow-up while
+    its rewrite runs, reused when the rewrite comes back unchanged (Stage 8).
 """
 
 from collections.abc import Callable
@@ -99,7 +101,12 @@ from app.graph.nodes.contextualize_question import (
     make_llm_contextualizer,
 )
 from app.graph.nodes.generate import make_generate_node
-from app.graph.nodes.grade_documents import Grader, make_grade_documents_node, make_llm_grader
+from app.graph.nodes.grade_documents import (
+    Grader,
+    make_grade_documents_node,
+    make_llm_grader,
+    make_speculative_search,
+)
 from app.graph.nodes.propose_web_search import propose_web_search
 from app.graph.nodes.reflect import Critic, make_llm_critic, make_reflect_node
 from app.graph.nodes.retrieve import make_retrieve_node
@@ -175,6 +182,7 @@ def build_graph(
     checkpointer: BaseCheckpointSaver | None = None,
     searcher: Searcher | None = None,
     corpus_description: Callable[[], str] | None = None,
+    speculative_search: bool = True,
 ):
     web_gate = searcher is not None
     if web_gate and checkpointer is None:
@@ -198,7 +206,9 @@ def build_graph(
     builder = StateGraph(AgentState)
     builder.add_node(
         "contextualize_question",
-        make_contextualize_question_node(contextualizer, history_turns),
+        make_contextualize_question_node(
+            contextualizer, history_turns, make_speculative_search(retriever, grader) if speculative_search else None
+        ),
     )
     builder.add_node("clarify", clarify)
     builder.add_node("retrieve", make_retrieve_node(retriever))

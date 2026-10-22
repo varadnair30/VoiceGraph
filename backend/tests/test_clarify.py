@@ -72,6 +72,7 @@ def make_graph(contextualizer, checkpointer=None):
         contextualizer=contextualizer,
         critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
         checkpointer=checkpointer,
+        speculative_search=False,  # these tests read the retriever's exact query log
     )
     return graph, retriever
 

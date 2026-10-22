@@ -112,6 +112,23 @@ def make_llm_grader(model: BaseChatModel) -> Grader:
     return grade
 
 
+# question -> [{"document", "relevant"}] — a search + grading run ahead of time
+Speculation = Callable[[str], list[dict]]
+
+
+def make_speculative_search(retriever, grader: Grader) -> Speculation:
+    """Search + grade a question exactly as retrieve + grade_documents would on
+    the first pass — run by contextualize_question while its LLM call is out."""
+    grade_many = RunnableLambda(lambda args: grader(*args), name="grade_document")
+
+    def speculate(question: str) -> list[dict]:
+        documents = retriever.invoke(question)
+        verdicts = grade_many.batch([(question, question, doc) for doc in documents]) if documents else []
+        return [{"document": doc, "relevant": ok} for doc, ok in zip(documents, verdicts)]
+
+    return speculate
+
+
 def untagged(document: Document) -> Document:
     if RETRIEVED_FOR not in document.metadata:
         return document
@@ -130,6 +147,14 @@ def make_grade_documents_node(grader: Grader):
     def grade_documents(state: AgentState) -> dict:
         question, query = state["question"], state["search_query"]
         documents = state["documents"]
+        prefetched = state.get("prefetched")
+        if (
+            prefetched
+            and prefetched["question"] == question == query
+            and documents == [g["document"] for g in prefetched["graded"]]
+        ):
+            # Already graded, on this exact question, while the rewrite ran.
+            return {"documents": [g["document"] for g in prefetched["graded"] if g["relevant"]], "prefetched": None}
         # A chunk found by parts of a compound question is judged against
         # those parts (retrieve tags it) and kept if any says relevant; the
         # tag is dropped afterwards.
@@ -144,6 +169,6 @@ def make_grade_documents_node(grader: Grader):
         verdicts = grade_many.batch(jobs) if jobs else []
         relevant = {index for index, ok in zip(owners, verdicts) if ok}
         kept = [untagged(doc) for index, doc in enumerate(documents) if index in relevant]
-        return {"documents": kept}
+        return {"documents": kept, "prefetched": None}
 
     return grade_documents
