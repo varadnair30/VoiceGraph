@@ -46,7 +46,10 @@ Stage 6: `small_talk` — this turn is thanks / "okay, got it" / a greeting:
          if I fail the test, and what if I decline the offer?"), each
          searched on its own on the FIRST retrieval pass; empty for a single
          question. Written every turn by `contextualize_question`. No reducer.
-Stage 8: `prefetched` — {"question", "graded": [{"document", "relevant"}]}:
+Stage 8: `web_query` — what was actually typed into the web search: the
+         question with organisations named in full, never personal details
+         (web_search.py). Written by `web_search`; shown in the trace.
+         `prefetched` — {"question", "graded": [{"document", "relevant"}]}:
          the search + grading `contextualize_question` ran IN PARALLEL with
          its own LLM call, on the user's words. Set only when the rewrite came
          back unchanged, so the first retrieve + grade reuse it instead of
@@ -86,3 +89,4 @@ class AgentState(TypedDict):
     small_talk: NotRequired[bool]
     sub_questions: NotRequired[list[str]]
     prefetched: NotRequired[dict | None]
+    web_query: NotRequired[str]

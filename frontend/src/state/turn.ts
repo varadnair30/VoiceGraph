@@ -61,7 +61,9 @@ export function stepLabel(event: NodeEvent): string {
     case "propose_web_search":
       return event.approved ? "Web search approved" : "Web search declined";
     case "web_search":
-      return `Read ${num(event.results)} web results`;
+      return event.query
+        ? `Searched the web for “${String(event.query)}” — ${num(event.results)} results`
+        : `Read ${num(event.results)} web results`;
     case "generate":
       return num(event.regeneration) > 0 ? "Rewrote the answer" : "Wrote the answer";
     case "reflect":

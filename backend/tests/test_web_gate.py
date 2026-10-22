@@ -294,3 +294,39 @@ def test_asking_for_the_web_when_the_documents_have_nothing_goes_there_after_one
     assert "transform_query" not in path  # no rephrasing: the user already asked for the web
     assert path[:5] == ["contextualize_question", "retrieve", "grade_documents", "propose_web_search", "web_search"]
     assert interrupts == [] and final["documents"] == WEB_DOCS
+
+
+def test_the_web_is_searched_with_the_written_query_and_it_is_recorded():
+    """Live: "NWT's dress code" found a school called NWT — the query now names
+    the organisation the way the documents do."""
+    searcher = FakeSearcher()
+    graph = build_graph(
+        model=GenericFakeChatModel(messages=iter([AIMessage(content="answer 1")])),
+        grader_model=GenericFakeChatModel(messages=iter([])),
+        retriever=FakeRetriever(),
+        grader=never_relevant,
+        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
+        critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
+        checkpointer=InMemorySaver(),
+        searcher=searcher,
+        web_query_writer=lambda question: "NWT Inc. software company dress code policy",
+    )
+    final, _, _ = stream(graph, {"messages": [HumanMessage(content="search the web for NWT's dress code policy")]})
+
+    assert searcher.queries == ["NWT Inc. software company dress code policy"]
+    assert final["web_query"] == "NWT Inc. software company dress code policy"
+
+
+def test_the_web_query_never_carries_contact_details_or_ids_and_falls_back_to_the_question():
+    from app.graph.nodes.web_search import make_llm_web_query, scrub
+
+    assert scrub("NTC offer NTCL/AB12345678901 Xcelerate") == "NTC offer Xcelerate"
+    assert scrub("mail asha@example.com or call +91 98765 43210 about NWT") == "mail or call about NWT"
+    assert scrub("Is 15 lakh a good salary in 2026?") == "Is 15 lakh a good salary in 2026?"
+
+    class Broken:
+        def with_structured_output(self, schema):
+            raise RuntimeError("model down")
+
+    write = make_llm_web_query(Broken(), lambda: ["a.pdf"], lambda: "about a")
+    assert write("What is NWT's dress code?") == "What is NWT's dress code?"

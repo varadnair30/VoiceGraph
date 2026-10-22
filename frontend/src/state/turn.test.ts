@@ -90,6 +90,9 @@ describe("a turn built from stream events", () => {
     expect(run({ type: "node", node: "contextualize_question", small_talk: true, clarify: false }).status).toBe(
       "Replying…",
     );
+    expect(run({ type: "node", node: "web_search", results: 3, query: "NWT Inc. dress code policy" }).steps[0].label).toBe(
+      "Searched the web for “NWT Inc. dress code policy” — 3 results",
+    );
     const failed = run({ type: "error", error: "RuntimeError", message: "boom" });
     expect([failed.phase, failed.error]).toEqual(["error", "boom"]);
   });

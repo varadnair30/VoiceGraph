@@ -83,6 +83,8 @@ All collaborators are injectable so tests stay fully offline:
     (the default) keeps Stage 2's refusal at the retrieval cap.
   - `speculative_search` (default on): search + grade a plain follow-up while
     its rewrite runs, reused when the rewrite comes back unchanged (Stage 8).
+  - `web_query_writer` (question -> web query) overrides the LLM step that
+    names organisations in full and keeps personal details out (Stage 8).
 """
 
 from collections.abc import Callable
@@ -111,7 +113,7 @@ from app.graph.nodes.propose_web_search import propose_web_search
 from app.graph.nodes.reflect import Critic, make_llm_critic, make_reflect_node
 from app.graph.nodes.retrieve import make_retrieve_node
 from app.graph.nodes.transform_query import make_transform_query_node
-from app.graph.nodes.web_search import Searcher, make_web_search_node
+from app.graph.nodes.web_search import Searcher, WebQueryWriter, make_llm_web_query, make_web_search_node
 from app.graph.state import AgentState
 from app.rag.corpus import CorpusStore
 from app.rag.ingest import document_names
@@ -183,6 +185,7 @@ def build_graph(
     searcher: Searcher | None = None,
     corpus_description: Callable[[], str] | None = None,
     speculative_search: bool = True,
+    web_query_writer: WebQueryWriter | None = None,
 ):
     web_gate = searcher is not None
     if web_gate and checkpointer is None:
@@ -221,7 +224,10 @@ def build_graph(
     builder.add_node("reflect", make_reflect_node(critic))
     if web_gate:
         builder.add_node("propose_web_search", propose_web_search)
-        builder.add_node("web_search", make_web_search_node(searcher))
+        writer = web_query_writer or make_llm_web_query(
+            grader_model, document_names, corpus_description or CorpusStore().current
+        )
+        builder.add_node("web_search", make_web_search_node(searcher, writer))
 
     builder.add_edge(START, "contextualize_question")
     builder.add_conditional_edges("contextualize_question", route_after_contextualize)

@@ -145,7 +145,7 @@ class TurnTelemetry:
         elif node == "propose_web_search":
             detail = {"approved": update["web_search_approved"]}
         elif node == "web_search":
-            detail = {"results": len(update["documents"])}
+            detail = {"results": len(update["documents"]), "query": update.get("web_query", "")}
         elif node == "generate":
             regeneration = update.get("generation_retries", 0)
             if regeneration:
