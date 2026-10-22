@@ -114,6 +114,9 @@ describe("the chat", () => {
     expect(screen.getByRole("link", { name: "example.org" })).toBeTruthy();
     await waitFor(() => expect(calls).toContain("POST /api/threads/t1/resume"));
     expect(screen.queryByRole("button", { name: "Yes, search the web" })).toBeNull();
+    // The question and the reply stay in the conversation once answered.
+    expect(screen.getByText("Should I search the web for “q”?")).toBeTruthy();
+    expect(screen.getByText("Yes, search the web")).toBeTruthy();
   });
 
   it("explains a server that can't be reached", async () => {

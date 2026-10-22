@@ -66,10 +66,14 @@ describe("voice turns in the conversation", () => {
     act(() => result.current.voiceEvent({ type: "user", text: "capital of australia?" }));
     act(() => result.current.voiceEvent({ type: "interrupt", proposal }));
     expect(result.current.turn?.phase).toBe("paused");
+    // Spoken, so it's in the conversation right away (live, it used to vanish).
+    expect(result.current.messages.at(-1)).toEqual({ role: "assistant", content: "Should I search the web?" });
+    expect(result.current.turn?.proposalShown).toBe(true);
 
     act(() => result.current.voiceEvent({ type: "user", text: "hmm" }));
     act(() => result.current.voiceEvent({ type: "note", kind: "reask", text: "Sorry, I didn't catch that." }));
     expect(result.current.turn?.proposal).toEqual(proposal);
+    expect(result.current.messages.filter((m) => m.content === "Should I search the web?")).toHaveLength(1);
 
     act(() => result.current.voiceEvent({ type: "user", text: "Okay. Bye." }));
     act(() => result.current.voiceEvent({ type: "note", kind: "goodbye", text: "Goodbye!" }));

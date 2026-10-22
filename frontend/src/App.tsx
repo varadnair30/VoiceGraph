@@ -94,7 +94,13 @@ export default function App() {
             <Answer text={turn.text} status={turn.status} steps={turn.steps} retractions={turn.retractions} />
           )}
           {paused && (
-            <GateCard proposal={turn.proposal!} onAnswer={chat.answer} disabled={chat.busy} voice={talking} />
+            <GateCard
+              proposal={turn.proposal!}
+              onAnswer={chat.answer}
+              disabled={chat.busy}
+              voice={talking}
+              textShown={turn.proposalShown}
+            />
           )}
           <div ref={bottom} />
         </div>

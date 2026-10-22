@@ -18,6 +18,7 @@ export type Turn = {
   retractions: number; // answers withdrawn and rewritten
   unverified: boolean;
   proposal: Proposal | null;
+  proposalShown: boolean; // the web-search question is already in the conversation as a message
   final: FinalEvent | null;
   error: string | null;
 };
@@ -32,6 +33,7 @@ export function startTurn(question: string, status = "Understanding your questio
     retractions: 0,
     unverified: false,
     proposal: null,
+    proposalShown: false,
     final: null,
     error: null,
   };

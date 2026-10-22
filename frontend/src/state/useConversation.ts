@@ -157,23 +157,34 @@ export function useConversation() {
     [runTurn],
   );
 
+  /** The web-search question becomes part of the conversation (it was only a
+   * card): live, it vanished from the transcript once the next message came. */
+  const keepProposal = useCallback((turn: Turn | null) => {
+    if (!turn?.proposal || turn.proposalShown) return turn;
+    const text = turn.proposal.proposal;
+    setMessages((list) => [...list, { role: "assistant", content: text }]);
+    return { ...turn, proposalShown: true };
+  }, []);
+
   const answer = useCallback(
     (approved: boolean) => {
       const id = threadRef.current;
       const proposal = turnRef.current?.proposal;
       if (!id || !proposal) return;
+      keepProposal(turnRef.current);
+      setMessages((list) => [...list, { role: "user", content: approved ? "Yes, search the web" : "No" }]);
       const status = approved ? "Searching the web…" : "Writing the answer…";
       return runTurn(startTurn(proposal.question, status), (onEvent) => answerGate(id, approved, onEvent));
     },
-    [runTurn],
+    [keepProposal, runTurn],
   );
 
   /** Voice mode: the server's VoiceSession streams the same turn events. */
   const voiceEvent = useCallback(
     (event: VoiceEvent) => {
       if (event.type === "user") {
+        const paused = turnRef.current?.phase === "paused" ? keepProposal(turnRef.current) : null;
         setMessages((list) => [...list, { role: "user", content: event.text }]);
-        const paused = turnRef.current?.phase === "paused" ? turnRef.current : null;
         gateRef.current = paused;
         // A spoken reply to the gate resumes the paused turn; anything else starts a new one.
         setTurn(paused ? { ...paused, phase: "running", status: "Working…" } : startTurn(event.text));
@@ -186,8 +197,12 @@ export function useConversation() {
         return;
       }
       feed(event);
+      if (event.type === "interrupt") {
+        // Spoken: it's part of the conversation right away (the card just says "say yes or no").
+        setTurn(keepProposal(turnRef.current));
+      }
     },
-    [feed, setTurn],
+    [feed, keepProposal, setTurn],
   );
 
   const startNew = useCallback(() => {

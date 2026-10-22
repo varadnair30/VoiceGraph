@@ -381,6 +381,9 @@ button.danger-button {
   opacity: 0.6;
 }
 
+.message.gate.compact {
+  padding: 8px 12px;
+}
 .gate .gate-buttons {
   display: flex;
   gap: 8px;

@@ -6,15 +6,17 @@ export function GateCard({
   onAnswer,
   disabled,
   voice = false,
+  textShown = false,
 }: {
   proposal: Proposal;
   onAnswer: (approved: boolean) => void;
   disabled: boolean;
   voice?: boolean; // in voice mode the answer is spoken
+  textShown?: boolean; // the question is already in the conversation above
 }) {
   return (
-    <div className="message assistant gate">
-      <div className="text">{proposal.proposal}</div>
+    <div className={`message assistant gate ${textShown ? "compact" : ""}`}>
+      {!textShown && <div className="text">{proposal.proposal}</div>}
       {voice ? (
         <div className="muted small">Say “yes” or “no”.</div>
       ) : (
