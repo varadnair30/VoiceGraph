@@ -75,6 +75,11 @@ Stage 6, third live session — more jobs for the same call:
      the question, not the model): `web_search_approved` starts True, the
      rewrite drops the request, the documents are searched first, and the
      gate passes straight to the web if they don't answer it.
+     Live, the rewrite turned "nothing here about overtime pay, right? Can you
+     check over the web what Indian law says?" into "is there anything about
+     overtime pay in the documents?" — the web was searched for THAT. The
+     rewrite is now what to look up on the web, keeping a documents question
+     asked in the same breath (probe: 5/7 -> 7/7, twice).
   6. COMPOUND QUESTIONS. "What happens if I fail the assessment, and what if
      I don't accept the offer?" searched as one sentence found 1 relevant
      chunk in 3 searches. The model now also lists the separate PARTS
@@ -113,10 +118,20 @@ DESCRIBED_THAT = re.compile(
     re.IGNORECASE,
 )
 # The user asking for the web in so many words — the approval is THEIRS.
-# Narrow on purpose: "check if online payments are allowed" is not one.
+# Narrow on purpose: "check if online payments are allowed" and "look at the
+# web policy section" are not requests — "the web/internet" must end the
+# phrase or lead into what to look for. Live, "is it possible for you to
+# check it OVER the web?" was missed by the first, narrower version.
+_WEB_TAIL = (
+    r"(?=\s*(?:$|[,.?!;:]|\b(?:for|about|if|whether|to|and|or|what|how|why|when|who|which|where"
+    r"|too|as|please|instead|then|now)\b))"
+)
 WEB_REQUEST = re.compile(
-    r"\b(?:search|check|look)\s+(?:it\s+)?(?:up\s+)?(?:on\s+|in\s+)?(?:the\s+)?(?:web|internet|online)\b"
-    r"|\bgoogle\s+(?:it|that|this|for)\b",
+    r"\b(?:search|check|look|find|browse)\b[^.?!]{0,30}?\b(?:on|in|over|from|via|using|across|through)?\s*"
+    r"(?:the\s+(?:web|internet)|google)\b" + _WEB_TAIL
+    + r"|\b(?:search|check|look(?:\s+(?:it|that|this))?\s+up|find(?:\s+(?:it|that|this))?)\s+online\b"
+    r"|\bgoogle\s+(?:it|that|this|for)\b"
+    r"|\b(?:do|run|try)\s+a\s+web\s+search\b",
     re.IGNORECASE,
 )
 SMALL_TALK_WORDS = re.compile(
@@ -161,8 +176,15 @@ CONTEXTUALIZE_PROMPT = (
     "The document names are ONLY for deciding clarity: never put a file name in the "
     "rewrite, and never narrow a question to a document the user didn't name in THIS "
     "question — a new topic doesn't inherit the previous turn's document. If the "
-    "user asks you to search the web or look something up online, leave that request "
-    "out and keep just the question. If it already stands alone, keep it unchanged. "
+    "user asks you to search the web or look something up online, rewrite it as the "
+    "question they want answered FROM THE WEB — what to look up, with its subject taken "
+    "from the conversation — leaving out the request itself and any check about their "
+    "documents (e.g. 'there's nothing here about overtime pay, right? can you check "
+    "online what Indian law says?' -> 'What does Indian law say about overtime pay?'). "
+    "If the same message ALSO asks a separate question about their documents, keep "
+    "both questions (e.g. 'how many leave days do I get? also check online if that is "
+    "normal' -> 'How many leave days do I get, and is that normal?'). "
+    "If it already stands alone, keep it unchanged. "
     "Do not answer it.\n"
     "4. If it is clear and asks two or more SEPARATE things (e.g. 'what happens if I "
     "fail the test, and what if I decline the offer?'), also list each one as its own "

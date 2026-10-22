@@ -281,6 +281,14 @@ def test_a_small_talk_verdict_never_swallows_a_question(question):
         ("check if online payments are allowed", False),
         ("what does the letter say about internet use?", False),
         ("what is the web search gate?", False),
+        ("So is it possible for you to check it over the web?", True),  # live: missed by the first version
+        ("can you look this up on the internet", True),
+        ("find it online", True),
+        ("search on google for the notice rules", True),
+        ("do a web search for NWT policies", True),
+        ("Can you look at the web policy section?", False),  # "the web" leads into a noun: not a request
+        ("I checked the internet already, what does the letter say?", False),
+        ("Is internet access reimbursed?", False),
     ],
 )
 def test_explicit_web_requests_are_recognised(question, asks):

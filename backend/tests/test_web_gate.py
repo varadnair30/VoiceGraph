@@ -261,3 +261,36 @@ def test_tavily_results_become_citable_web_documents():
     assert [d.page_content for d in docs] == ["Canberra is the capital."]
     assert docs[0].metadata["source"] == "web: https://example.org/au"
     assert tavily_results_to_documents({}) == []
+
+
+def test_asking_for_the_web_when_the_documents_have_something_answers_from_both():
+    """Live: "nothing here about working policies, right? Can you check it over
+    the web?" — the documents had a loosely relevant chunk, so the web was never
+    searched and the answer was "not enough information"."""
+    from app.graph.nodes.generate import MIXED_SOURCES_INSTRUCTION
+
+    graph, searcher, _, answer_model = make_graph(InMemorySaver(), grader_rule=lambda q, s, d: True)
+    final, path, interrupts = stream(graph, {"messages": [HumanMessage(content="check the web for how leave works")]})
+
+    assert interrupts == []  # asked for in the question: no "Should I search the web?"
+    assert path[:4] == ["contextualize_question", "retrieve", "grade_documents", "web_search"]
+    assert final["documents"] == LOCAL_DOCS + WEB_DOCS  # documents first, then the web
+    assert searcher.queries == ["check the web for how leave works"]
+    assert MIXED_SOURCES_INSTRUCTION in answer_model.calls[0][-1].content
+
+
+def test_without_asking_for_the_web_relevant_documents_are_enough():
+    graph, searcher, _, _ = make_graph(InMemorySaver(), grader_rule=lambda q, s, d: True)
+    final, path, _ = stream(graph, {"messages": [HumanMessage(content="how does leave work?")]})
+
+    assert "web_search" not in path and searcher.queries == []
+    assert final["documents"] == LOCAL_DOCS
+
+
+def test_asking_for_the_web_when_the_documents_have_nothing_goes_there_after_one_search():
+    graph, searcher, grader, _ = make_graph(InMemorySaver())  # nothing ever relevant
+    final, path, interrupts = stream(graph, {"messages": [HumanMessage(content="search the web for the capital of australia")]})
+
+    assert "transform_query" not in path  # no rephrasing: the user already asked for the web
+    assert path[:5] == ["contextualize_question", "retrieve", "grade_documents", "propose_web_search", "web_search"]
+    assert interrupts == [] and final["documents"] == WEB_DOCS

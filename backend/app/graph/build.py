@@ -20,6 +20,10 @@
     * Only when a `searcher` is configured (chat.py: TAVILY_API_KEY set).
       Without one, the cap-hit branch goes straight to generate's honest
       refusal, as in Stage 2.
+      Stage 6: a question that itself asks for the web ("…check it over the
+      web?") is pre-approved. With relevant chunks it goes grade_documents ──►
+      web_search (documents + web results, documents preferred) ──► generate;
+      with none, the gate passes straight through to web_search.
 
 Stage 1 was a straight line; Stage 2 added the two things a chain can't do:
   - a CONDITIONAL EDGE: after grading, a plain function reads state and
@@ -114,9 +118,20 @@ def route_after_contextualize(state: AgentState) -> Literal["clarify", "retrieve
 def make_route_after_grading(max_retries: int, web_gate: bool):
     def route_after_grading(
         state: AgentState,
-    ) -> Literal["generate", "transform_query", "propose_web_search"]:
+    ) -> Literal["generate", "transform_query", "propose_web_search", "web_search"]:
         if state["documents"]:
+            # Stage 6: the user asked for the web in this very question, and
+            # their documents have something too — answer from BOTH (documents
+            # preferred). Live: "nothing here about working policies, right? Can
+            # you check it over the web?" got the documents' "not enough
+            # information", because only an EMPTY result ever reached the web.
+            if web_gate and state.get("web_search_approved"):
+                return "web_search"
             return "generate"
+        if web_gate and state.get("web_search_approved"):
+            # Asked for the web and the documents had nothing: one look at the
+            # documents is enough — rephrasing them twice more only delays it.
+            return "propose_web_search"  # pre-approved: passes straight through
         if state["retrieval_retries"] < max_retries:
             return "transform_query"
         # Cap hit: ask a human about the web — or, with no searcher
@@ -206,7 +221,7 @@ def build_graph(
     # and LangGraph would reject the router's Literal naming it.
     grading_targets = ["generate", "transform_query"]
     if web_gate:
-        grading_targets.append("propose_web_search")
+        grading_targets += ["propose_web_search", "web_search"]  # web_search: asked for in the question
     builder.add_conditional_edges(
         "grade_documents",
         make_route_after_grading(max_retrieval_retries, web_gate),

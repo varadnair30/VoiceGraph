@@ -64,6 +64,9 @@ def make_tavily_searcher(api_key: str, max_results: int) -> Searcher:
 
 def make_web_search_node(searcher: Searcher):
     def web_search(state: AgentState) -> dict:
-        return {"documents": searcher(state["question"])}
+        # The user's own relevant chunks (when they asked for the web AND their
+        # documents had something) stay, ahead of the web results.
+        local = [doc for doc in state.get("documents", []) if not is_web_source(doc)]
+        return {"documents": local + searcher(state["question"])}
 
     return web_search

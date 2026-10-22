@@ -78,6 +78,14 @@ WEB_PROVENANCE_INSTRUCTION = (
     "'According to a web search, ...'."
 )
 
+# The user asked for the web, and their documents had something too.
+MIXED_SOURCES_INSTRUCTION = (
+    "Chunks whose source starts with 'web:' come from a web search the user "
+    "asked for; the others are from the user's own documents. Prefer the "
+    "documents. Use the web chunks only for what the documents don't cover, and "
+    "when you do, say so out loud, e.g. 'According to a web search, ...'."
+)
+
 CORRECTION_INSTRUCTION = (
     "A reviewer checked your previous answer against the context chunks and "
     "found problems. Write a corrected answer: fix or remove every claim the "
@@ -110,8 +118,11 @@ def make_generate_node(model: BaseChatModel):
             prompt += "\n\nThis question has several parts — answer each one: " + " ".join(
                 f"({i}) {part}" for i, part in enumerate(parts, start=1)
             )
-        if any(is_web_source(doc) for doc in state["documents"]):
+        web = [is_web_source(doc) for doc in state["documents"]]
+        if web and all(web):
             prompt += f"\n\n{WEB_PROVENANCE_INSTRUCTION}"
+        elif any(web):
+            prompt += f"\n\n{MIXED_SOURCES_INSTRUCTION}"
         critique = state.get("answer_critique", "")
         rejected = this_turn[-1] if critique else None
         if rejected is not None:
