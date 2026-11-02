@@ -112,14 +112,9 @@ class FakeConnection:
     async def transaction(self):
         yield
 
-
-class FakePool:
-    def __init__(self, connection):
-        self._connection = connection
-
-    @asynccontextmanager
-    async def connection(self):
-        yield self._connection
+    @property
+    def connection(self):  # psycopg's connections have this too (not a pool's connection())
+        return self
 
 
 async def test_postgres_titles_speak_postgres_through_the_savers_connection():
@@ -138,10 +133,6 @@ async def test_postgres_titles_speak_postgres_through_the_savers_connection():
     assert "ON CONFLICT (thread_id) DO UPDATE" in sql[1] and conn.log[1][1] == ("t1", "Named")
     assert conn.log[2] == ("SELECT thread_id, title FROM thread_titles WHERE thread_id = ANY(%s)", (["t1", "t2"],))
     assert conn.log[3] == ("DELETE FROM thread_titles WHERE thread_id = ANY(%s)", (["t1"],))
-
-    pooled = FakeConnection(rows=[("t9", "From a pool")])  # tuples work too
-    pool_saver = type("Saver", (), {"conn": FakePool(pooled), "lock": asyncio.Lock()})()
-    assert await PostgresTitles(pool_saver).get(["t9"]) == {"t9": "From a pool"}
 
 
 def test_each_saver_gets_its_own_kind_of_title_store():

@@ -88,13 +88,12 @@ class PostgresTitles:
 
     @asynccontextmanager
     async def _cursor(self):
+        # The saver's ONE connection (memory.py opens it with from_conn_string), shared
+        # under the saver's lock. (No pool branch: psycopg connections have a
+        # `.connection` property too, so "has .connection" can't tell a pool apart.)
         conn = self.saver.conn
-        if hasattr(conn, "connection"):  # a connection pool
-            async with conn.connection() as pooled, pooled.transaction(), pooled.cursor() as cursor:
-                yield cursor
-        else:
-            async with self.saver.lock, conn.transaction(), conn.cursor() as cursor:
-                yield cursor
+        async with self.saver.lock, conn.transaction(), conn.cursor() as cursor:
+            yield cursor
 
     async def setup(self) -> None:
         async with self._cursor() as cursor:
