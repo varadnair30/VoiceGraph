@@ -1,14 +1,87 @@
+# VoiceGraph — the whole stack (Stage 8c):
+#
+#     docker compose up -d --build        then open http://localhost:8080
+#
+#   web       nginx: the built web app, and /api forwarded to the backend (SSE + the voice WebSocket)
+#   app       FastAPI: the graph, documents, browser voice            (backend/Dockerfile)
+#   qdrant    vector search, as a server
+#   postgres  conversations and their names (DATABASE_URL -> backend/app/memory.py)
+#
+# Every port is bound to 127.0.0.1: there is no login yet, so nothing is reachable from
+# other machines. .env (API keys, POSTGRES_PASSWORD) is read at start-up and never built
+# into an image. data/ (your documents) and .voicegraph/ (parse cache, corpus description,
+# voice fillers — cloud parsing isn't paid for again) are mounted from this folder.
+#
+# Only Qdrant (`docker compose up -d qdrant`) is still enough for running serve.py / chat.py /
+# voice.py on your machine against the server: QDRANT_MODE=auto finds it on localhost:6333.
+
+name: voicegraph
+
 services:
   qdrant:
     image: qdrant/qdrant:latest
     container_name: voicegraph-qdrant
     ports:
-      - "6333:6333"   # REST API
-      - "6334:6334"   # gRPC
+      - "127.0.0.1:6333:6333"   # REST API
+      - "127.0.0.1:6334:6334"   # gRPC
     volumes:
       - qdrant_storage:/qdrant/storage
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c ':> /dev/tcp/127.0.0.1/6333' || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
-  # Stage 8: postgres joins here (PostgresSaver checkpointer)
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: voicegraph
+      POSTGRES_DB: voicegraph
+      # Set ONCE, when the database is first created: changing it in .env later
+      # doesn't change it inside Postgres.
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?add POSTGRES_PASSWORD to .env (see .env.example)}
+    ports:
+      - "127.0.0.1:5432:5432"   # for chat.py / voice.py on your machine (DATABASE_URL=...@127.0.0.1)
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U voicegraph -d voicegraph"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    env_file: .env
+    environment:   # these win over .env: inside Docker, the services find each other by name
+      QDRANT_MODE: server
+      QDRANT_URL: http://qdrant:6333
+      DATABASE_URL: postgresql://voicegraph:${POSTGRES_PASSWORD}@postgres:5432/voicegraph
+      API_HOST: 0.0.0.0
+      API_PORT: "8000"
+    volumes:
+      - ./data:/app/data
+      - ./.voicegraph:/app/.voicegraph
+    ports:
+      - "127.0.0.1:8000:8000"   # the API directly (curl, scripts); the web app uses /api on 8080
+    depends_on:
+      qdrant:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  web:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:8080:80"
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
 
 volumes:
   qdrant_storage:
+  postgres_data:

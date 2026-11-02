@@ -58,7 +58,7 @@ in LangSmith traces) and **by detection at the infrastructure layer**.
 | 5 | FastAPI `/chat` + `astream` → SSE (node telemetry, `generate`-only tokens, retract/unverified, timings) | Streaming, async invocation | ✅ |
 | 6 | Deepgram Flux STT (model turn detection) + sentence-by-sentence Flux TTS (Meena), fillers, spoken web gate, barge-in, per-turn latency report | I/O-agnostic graph; latency engineering | ✅ |
 | 7 | React UI: threads, streamed answers with a live status line, documents with upload progress, browser voice over WebSocket | Consuming the event stream | ✅ |
-| 8 | Postgres ✅, golden eval set ✅, Docker, deploy | Eval-driven regression safety | 🟡 |
+| 8 | Postgres ✅, golden eval set ✅, Docker ✅, deploy | Eval-driven regression safety | 🟡 |
 
 ## Setup
 
@@ -95,6 +95,9 @@ npm test                # vitest, offline
 # Stage 8: the golden evaluation set (sample documents only)
 cd ..
 uv run python backend/scripts/eval.py
+
+# Stage 8c: or run everything in Docker (POSTGRES_PASSWORD in .env) — see "Docker" below
+docker compose up -d --build   # http://localhost:8080
 ```
 
 ## Voice (Stage 6)
@@ -155,6 +158,35 @@ off-topic questions was measured and rejected: off-topic questions scored up
 to 0.14 while an answerable one ("what is my CTC?", rescued by a rephrase)
 scored 0.20 — too thin a margin to promise no lost answers.
 
+## Docker (Stage 8c)
+
+```powershell
+docker compose up -d --build     # first time / after code changes; then just `docker compose up -d`
+docker compose logs -f app       # what the backend is doing
+docker compose down              # stop (conversations and the index are kept in volumes)
+```
+
+| Container | What | Reachable at |
+|---|---|---|
+| `web` | the built web app (nginx), forwarding `/api` to the backend — SSE and the voice WebSocket included | http://localhost:8080 |
+| `app` | the FastAPI backend (`backend/Dockerfile`, runs `serve.py`) | http://localhost:8000 |
+| `qdrant` | vector search, as a server | localhost:6333 |
+| `postgres` | conversations and their names (`DATABASE_URL`) | 127.0.0.1:5432 |
+
+- Every port is bound to **127.0.0.1** — there's no login yet.
+- `.env` is read when the containers start (never built into an image), and must
+  contain `POSTGRES_PASSWORD` — any value you make up; it's set when the database is
+  first created.
+- `data/` (your documents) and `.voicegraph/` (parse cache, corpus description, voice
+  fillers) are mounted from this folder: uploads in the web app land in your `data/`,
+  and documents already parsed through the cloud aren't parsed (or paid for) again.
+- Docker keeps its **own** conversations (Postgres) and index (Qdrant server): on the
+  first start your documents are re-embedded, and the conversation list starts empty.
+  With the stack down, running without Docker uses `checkpoints.db` and
+  `.qdrant_local/`, as before. While it's up, `QDRANT_MODE=auto` on your machine finds
+  its Qdrant on localhost:6333 instead, and port 8000 is the container's
+  (`docker compose stop app` before running `serve.py` yourself).
+
 ## Memory backends (Stage 8)
 
 Conversations (LangGraph checkpoints) live in a SQLite file (`CHECKPOINT_DB`)
@@ -162,6 +194,10 @@ by default. Set `DATABASE_URL=postgresql://…` and every entrypoint — the API
 `chat.py`, `voice.py` — uses Postgres instead (`backend/app/memory.py`;
 tables are created on first use). Same interface either way: the gate's
 `interrupt()`/resume, the thread list and deletes behave identically.
+
+To use the Docker stack's Postgres from this machine, write `127.0.0.1` in the
+URL, not `localhost`: on Windows, psycopg tries IPv6 (`::1`) first and waits
+about two minutes before falling back.
 
 ## Web app (Stage 7)
 
@@ -305,10 +341,15 @@ backend/
 │   ├── rag/             # ingestion + Qdrant (Stage 1)
 │   ├── api/             # FastAPI + SSE, shared event formatter (Stage 5)
 │   └── voice/           # Deepgram Flux STT/TTS (Stage 6)
-├── scripts/             # terminal entrypoints per stage
-└── tests/               # offline, mocked
+├── scripts/             # terminal entrypoints per stage (+ eval.py, Stage 8)
+├── tests/               # offline, mocked
+└── Dockerfile           # the API image (Stage 8c)
 frontend/                # React web app (Stage 7)
 ├── src/api/             # fetch + SSE client, event types
 ├── src/state/           # turn reducer (status line), conversation hook
-└── src/components/      # sidebar, answer, gate card, documents panel
+├── src/components/      # sidebar, answer, gate card, documents panel
+├── Dockerfile           # build with Node, serve with nginx (Stage 8c)
+└── nginx.conf           # the web app + /api forwarded to the backend
+evals/                   # golden evaluation set + its sample documents (Stage 8)
+docker-compose.yml       # web + app + qdrant + postgres (Stage 8c)
 ```

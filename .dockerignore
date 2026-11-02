@@ -1,0 +1,23 @@
+# Build context for backend/Dockerfile (the repo root).
+
+# Never in an image: secrets, your documents, local state.
+# docker-compose.yml passes .env in and mounts data/ + .voicegraph/ at run time.
+.env
+.env.*
+data/
+.qdrant_local/
+.voicegraph/
+*.db
+*.db-shm
+*.db-wal
+
+# Rebuilt inside the image, or not needed by the API
+.venv/
+**/__pycache__/
+**/*.pyc
+.pytest_cache/
+frontend/
+evals/
+.git/
+.vscode/
+.claude/
