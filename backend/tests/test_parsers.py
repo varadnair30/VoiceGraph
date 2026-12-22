@@ -510,7 +510,8 @@ def test_local_parsing_reports_start_and_end(tmp_path):
     events = []
     parser, _, _ = make_parser(tmp_path)
     parser.progress = events.append  # the API sets it after construction
-    parser.parse(make_docx(tmp_path / "notes.docx"))
-    parser.parse(make_docx(tmp_path / "notes.docx"))  # cached: no parsing, no progress
+    notes = make_docx(tmp_path / "notes.docx")  # once: a .docx stores its save time, so a second one can differ
+    parser.parse(notes)
+    parser.parse(notes)  # cached: no parsing, no progress
 
     assert [(e["file"], e["done"], e["total"]) for e in events] == [("notes.docx", 0, 1), ("notes.docx", 1, 1)]
