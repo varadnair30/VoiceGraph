@@ -6,8 +6,8 @@ FROM python:3.12-slim
 
 COPY --from=ghcr.io/astral-sh/uv:0.9.18 /uv /usr/local/bin/uv
 
-# OpenCV (RapidOCR's image handling) needs libGL + glib; sounddevice needs PortAudio
-# just to import — the server never opens a microphone, but the voice code imports it.
+# OpenCV (RapidOCR's image handling) needs libGL + glib; PortAudio is for
+# sounddevice (voice.py's microphone and speaker); the server itself never loads it.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libportaudio2 \
  && rm -rf /var/lib/apt/lists/*

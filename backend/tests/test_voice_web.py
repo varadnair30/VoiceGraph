@@ -7,7 +7,11 @@ scripted turns, FakeTTS returns a few frames of silence per sentence.
 
 import asyncio
 import json
+import os
+import subprocess
+import sys
 import time
+from pathlib import Path
 
 import pytest
 from langchain_core.documents import Document
@@ -206,3 +210,12 @@ def test_web_speaker_estimates_playback_from_the_audio_sent():
     assert not speaker.busy
     assert link.queue.get_nowait() == b"\x00\x00" * 24000
     assert link.queue.get_nowait() == {"type": "clear"}
+
+
+def test_the_server_loads_without_audio_hardware():
+    """CI (Ubuntu 26.04): importing sounddevice opens the machine's audio system
+    and fails without a sound server — the web server must never import it."""
+    code = "import sys; sys.modules['sounddevice'] = None; import app.api.server, app.voice.output"
+    env = {**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[1])}
+    done = subprocess.run([sys.executable, "-c", code], env=env, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr

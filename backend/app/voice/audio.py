@@ -9,6 +9,10 @@ PortAudio callback drains; `clear()` empties it instantly (barge-in), and
 `played_ms` says how much of the current utterance actually reached the ear
 — what Flux's Interrupt needs to report text_spoken accurately.
 
+sounddevice is imported only when a stream is opened: importing it starts the
+machine's audio system, which fails where there is none (CI, a server), and the
+browser voice server uses this module's types without ever opening a device.
+
 Hardware isn't unit-tested; everything that decides WHAT to say and WHEN is
 in session.py, which is tested with fakes.
 """
@@ -17,8 +21,6 @@ import asyncio
 import threading
 import time
 from collections.abc import AsyncIterator
-
-import sounddevice as sd
 
 BYTES_PER_SAMPLE = 2  # int16
 
@@ -32,6 +34,8 @@ class Microphone:
         self._stream = None
 
     async def __aenter__(self):
+        import sounddevice as sd
+
         loop = asyncio.get_running_loop()
 
         def callback(indata, frames, time_info, status):
@@ -68,6 +72,8 @@ class Speaker:
         self.last_audio_at = 0.0  # monotonic time the speaker last produced sound
 
     def __enter__(self):
+        import sounddevice as sd
+
         def callback(outdata, frames, time_info, status):
             wanted = frames * BYTES_PER_SAMPLE
             with self._lock:
