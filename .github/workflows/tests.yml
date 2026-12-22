@@ -1,0 +1,49 @@
+# Offline tests: every model, search and speech call is faked, so no API keys or secrets.
+# The golden evaluation set (backend/scripts/eval.py) calls real models and isn't run here.
+name: tests
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      LANGSMITH_TRACING: "false"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      # PortAudio for sounddevice; libGL and GLib for the OCR engine (same as backend/Dockerfile)
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libportaudio2 libgl1 libglib2.0-0
+      - run: uv sync --locked
+      - run: uv run --no-sync pytest -q
+
+  frontend:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build   # type-checks, then builds
