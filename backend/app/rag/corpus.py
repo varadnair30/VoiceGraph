@@ -288,11 +288,10 @@ class CorpusStore:
 
 
 def default_corpus_store() -> CorpusStore:
-    """Production wiring: gpt-4o-mini (settings.grader_model) describes and
-    condenses."""
-    from langchain_openai import ChatOpenAI
+    """Production wiring: settings.grader_model describes and condenses."""
+    from app.llm import chat_model
 
-    model = ChatOpenAI(model=settings.grader_model, temperature=0)
+    model = chat_model(settings.grader_model)
     return CorpusStore(
         describer=make_llm_describer(model), condenser=make_llm_condenser(model), log=print
     )

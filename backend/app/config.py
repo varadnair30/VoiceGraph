@@ -21,8 +21,11 @@ class Settings(BaseSettings):
 
     # LLM
     openai_api_key: str = ""
-    generation_model: str = "gpt-4o"       # answers (quality matters)
-    grader_model: str = "gpt-4o-mini"      # graders/critics (cost pattern)
+    generation_model: str = "gpt-6-luna"   # writes the answers
+    grader_model: str = "gpt-6-luna"       # grades, rewrites and checks (many small calls)
+    # How long both models think before replying; see app/llm.py for why "none".
+    # Empty = don't send it, for models without this setting.
+    reasoning_effort: Literal["", "none", "low", "medium", "high"] = "none"
     embedding_model: str = "text-embedding-3-small"
 
     # LangSmith
@@ -79,7 +82,7 @@ class Settings(BaseSettings):
     # Reflection (Stage 3b)
     # How many times generate may REWRITE an answer the critic found
     # ungrounded. Default 1: groundedness failures rarely fix themselves on
-    # a third attempt, and every regeneration is a gpt-4o call against the
+    # a third attempt, and every regeneration is another call against the
     # voice latency budget. Counters terminate, as in Stage 2.
     max_generation_retries: int = Field(default=1, ge=0)
 

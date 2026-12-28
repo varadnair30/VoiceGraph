@@ -32,7 +32,7 @@ Design choice — one grading call PER DOCUMENT, run concurrently:
   + Each verdict has its own `reason`, so LangSmith traces explain every
     kept/dropped chunk.
   - Costs more tokens than one batched call (instructions + query repeated
-    k times). With gpt-4o-mini and k=4 that's fractions of a cent per turn.
+    k times). With gpt-6-luna and k=4 that's fractions of a cent per turn.
 """
 
 from typing import Callable

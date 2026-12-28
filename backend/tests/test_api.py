@@ -52,7 +52,7 @@ class ScriptedCritic:
 
 
 def clear(question, history):
-    return Contextualized(is_clear=True, question=question)
+    return Contextualized(next_step="search", question=question)
 
 
 def factory(
@@ -258,7 +258,7 @@ async def test_rejected_at_the_cap_is_unverified_not_retracted(tmp_path, cap, re
 
 async def test_clarify_turn_has_no_tokens_and_no_verdict(tmp_path):
     unclear = lambda question, history: Contextualized(  # noqa: E731
-        is_clear=False, clarifying_question="What does 'it' refer to?"
+        next_step="ask_back", clarifying_question="What does 'it' refer to?"
     )
     async with running_app(factory(contextualizer=unclear), tmp_path / "db") as (_, client):
         events = await stream(client, "/chat", {"question": "what is it?"})

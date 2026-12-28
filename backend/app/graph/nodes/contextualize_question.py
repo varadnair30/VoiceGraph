@@ -11,9 +11,9 @@ Entry node of every turn. Three jobs, all "prepare this turn":
    is it used for?" as a conversation opener. Retrieval then lets a chunk
    supply its own answer to "what is it?" and the user hears a confident
    answer to a question they never asked — the worst failure for a voice
-   product. The same model call therefore first decides whether the
-   question is CLEAR; if not, `clarification` holds a question to ask back
-   and the router sends the turn to `clarify` (no retrieval at all).
+   product. The same model call therefore first decides whether there is
+   anything to SEARCH FOR; if not, `clarification` holds a question to ask
+   back and the router sends the turn to `clarify` (no retrieval at all).
    Cost control: follow-up turns already make this call, so the check is
    free there. First turns only make it when a cheap word-list heuristic
    (`might_be_vague`) spots a reference like "it"/"that"/"they"; clear
@@ -87,11 +87,23 @@ Stage 6, third live session — more jobs for the same call:
      are only sent to the model when they look compound (might_be_compound:
      two "?", "and what/how/if...", or 25+ words) — a long voice question
      costs one call, a short one still none.
+
+December 2026, the switch to gpt-6-luna:
+  - Asked whether the question IS CLEAR (a yes/no field, as gpt-4o-mini was),
+    Luna judged the pronoun instead: "do they pay for books?" as a first
+    message got "who do you mean by 'they'?". It searched 17 of 60 such
+    questions, gpt-4o-mini 57 — and the eval set, which has none, still passed
+    32/32. Asked for the NEXT STEP (search / ask_back), with examples of both:
+    98 of 100, and all 100 vague ones still asked back (20 + 20 questions, set
+    aside while the prompt was chosen, asked repeatedly). Small wording changes
+    move this a lot, so re-measure after editing step 1.
+  - Told only to ask "what they mean", it said "What are you asking whether is
+    any good?". Step 2 now asks what the unclear WORD refers to.
 """
 
 import re
 from concurrent.futures import ThreadPoolExecutor
-from typing import Callable
+from typing import Callable, Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -156,25 +168,31 @@ CONTEXTUALIZE_PROMPT = (
     "got it'), a greeting — asking for nothing? If so, set is_small_talk and write "
     "a short, friendly one-sentence reply suitable to be read aloud; skip the steps "
     "below. A message that asks anything at all is NOT small talk.\n"
-    "1. Decide whether it is clear WHAT the question asks about. 'Unclear' means "
-    "ONLY that its subject can't be identified: a bare 'it', 'that', 'they' or 'the "
-    "other one' with nothing in the question, the conversation or the document names "
-    "it could point to — e.g. 'how does it work?' as the first message, or 'which one "
-    "is better?' when nothing was compared. Never guess such a subject.\n"
-    "   These are all CLEAR:\n"
+    "1. Decide whether there is anything to look up (then `next_step` is 'search'). "
+    "Leave out words like 'it', 'they', 'this' and 'that' and see what remains. If the "
+    "rest names a thing, an event or a rule, search, even when you can't tell who or "
+    "what 'it' is: the documents will show that. Ask back ONLY when just general words "
+    "remain and neither the conversation nor the document names say what is meant — e.g. "
+    "'how does it work?' as the first message, or 'which one is better?' when nothing was "
+    "compared. Never guess such a subject.\n"
+    "   Also search for:\n"
     "   - questions unrelated to the documents or to the conversation so far (the "
     "search will decide; that is not your job);\n"
     "   - unfamiliar names, terms or acronyms — e.g. 'what is the CTC split?', "
     "'explain the PF rules': search for them as written, never ask what they mean;\n"
     "   - references to the user's documents ('this document', 'the letter', 'the "
-    "file I uploaded') when a listed document name fits;\n"
-    "   - a pronoun whose subject the rest of the question makes clear (e.g. 'why does "
-    "it keep retrying the search?').\n"
-    "2. If it is not clear, write one short, friendly question asking what they "
-    "mean, suitable to be read aloud.\n"
-    "3. If it is clear, rewrite it so it stands alone: replace references like "
+    "file I uploaded') when a listed document name fits.\n"
+    "   Examples, each as a FIRST message. Search: 'why does it keep retrying the "
+    "search?', 'do they reimburse taxis?', 'can it work offline?', 'how does it choose "
+    "a supplier?', 'what do they do about late payments?'. Ask back: 'how does it "
+    "work?', 'is it any good?', 'can I change it?', 'what are they for?', 'explain "
+    "that'.\n"
+    "2. If you ask back, write one short, friendly question asking what the unclear "
+    "word refers to, the way a person would say it aloud (e.g. for 'are they any good?': "
+    "'Who or what do you mean by \"they\"?').\n"
+    "3. If you search, rewrite the question so it stands alone: replace references like "
     "'it', 'that' or 'the second one' with what they refer to in the conversation. "
-    "The document names are ONLY for deciding clarity: never put a file name in the "
+    "The document names are ONLY for deciding the next step: never put a file name in the "
     "rewrite, and never narrow a question to a document the user didn't name in THIS "
     "question — a new topic doesn't inherit the previous turn's document. If the "
     "user asks you to search the web or look something up online, rewrite it as the "
@@ -187,34 +205,35 @@ CONTEXTUALIZE_PROMPT = (
     "normal' -> 'How many leave days do I get, and is that normal?'). "
     "If it already stands alone, keep it unchanged. "
     "Do not answer it.\n"
-    "4. If it is clear and asks two or more SEPARATE things (e.g. 'what happens if I "
-    "fail the test, and what if I decline the offer?'), also list each one as its own "
-    "standalone question in `parts` (at most 3). One question — even a long one — has "
-    "no parts."
+    "4. If you search and the message asks two or more SEPARATE things (e.g. 'what "
+    "happens if I fail the test, and what if I decline the offer?'), also list each one "
+    "as its own standalone question in `parts` (at most 3). One question — even a long "
+    "one — has no parts."
 )
 
 FALLBACK_CLARIFICATION = "Could you tell me a bit more about what you're asking?"
 FALLBACK_SMALL_TALK = "You're welcome."
 
 
+# Field ORDER matters: the model commits to next_step before it writes a rewrite,
+# so it can't talk itself into a subject first. (Not a docstring: that would be
+# sent to the model as part of the reply format.)
 class Contextualized(BaseModel):
-    """Field ORDER matters: the model commits to is_clear before it writes a
-    rewrite, so it can't talk itself into a subject first."""
-
     is_small_talk: bool = Field(
         default=False,
         description="True only if the message is thanks, an acknowledgement or a greeting that asks nothing",
     )
     reply: str = Field(default="", description="If small talk: a short, friendly one-sentence reply")
-    is_clear: bool = Field(
-        description="False if you cannot tell what the question is about without guessing"
+    next_step: Literal["search", "ask_back"] = Field(
+        description="'search' if the message names anything that could be looked up, whoever or "
+        "whatever 'it' or 'they' is; 'ask_back' only if nothing but general words remains"
     )
     clarifying_question: str = Field(
-        default="", description="If not clear: one short question asking what the user means"
+        default="", description="If you ask back: one short question asking what the user means"
     )
     question: str = Field(
         default="",
-        description="If clear: the question rewritten to stand alone (unchanged if it already does)",
+        description="If you search: the question rewritten to stand alone (unchanged if it already does)",
     )
     parts: list[str] = Field(
         default_factory=list,
@@ -327,7 +346,7 @@ def make_contextualize_question_node(
             if result.is_small_talk and could_be_small_talk(question):
                 small_talk = True
                 clarification = result.reply.strip() or FALLBACK_SMALL_TALK
-            elif result.is_clear:
+            elif result.next_step == "search":
                 if history or web_requested:
                     question = plain_filenames(result.question.strip() or question)
                 # else GUARD: a first message has nothing to resolve, so it keeps
@@ -338,8 +357,8 @@ def make_contextualize_question_node(
                 if len(parts) < 2:
                     parts = []  # one part is just the question
             elif not might_be_vague(question):
-                # GUARD: "unclear" needs evidence IN the question — a vague
-                # reference. Without one, the model's verdict is overruled and
+                # GUARD: asking back needs evidence IN the question — a vague
+                # reference. Without one, the model's choice is overruled and
                 # the question goes to search as asked (live: "who works in
                 # Chennai?" and "what is FBA?" were asked back).
                 pass

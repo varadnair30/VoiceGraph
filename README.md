@@ -6,8 +6,8 @@ cites the files it used. It runs on your machine, in the browser or a terminal.
 - **Weak searches are retried.** Each retrieved passage is graded against the
   question. If none is relevant, the search is rephrased and run again, at most
   twice by default.
-- **Answers are checked before they're trusted.** A second model compares the
-  answer with its sources. A claim they don't support sends it back for one
+- **Answers are checked before they're trusted.** A separate model call compares
+  the answer with its sources. A claim they don't support sends it back for one
   rewrite; if it still fails, the answer is marked as unverified.
 - **The web needs your permission.** When the documents don't have the answer,
   VoiceGraph asks before searching online, unless you asked for the web
@@ -108,10 +108,13 @@ looking." on a retry). The web-search gate is **spoken**;
 answer yes/no — unclear replies get one re-ask, then count as no. Half-duplex
 by default (mic muted while speaking); `--barge-in` with headphones.
 
-Measured live in October 2026, not repeated since (gpt-4o + gpt-4o-mini, Meena voice): Flux TTS first audio
-~110–125 ms; Flux STT EndOfTurn ~0.6 s after you stop; first sound (filler)
-~0.8 s; answer audio ~3.5 s (streaming) to ~4.5 s (verified) after you stop
-speaking — the graph's own first token (~2–3 s, mostly grading) dominates.
+Measured live in October 2026, with the models used then (gpt-4o + gpt-4o-mini,
+Meena voice): Flux TTS first audio ~110–125 ms; Flux STT EndOfTurn ~0.6 s after
+you stop; first sound (filler) ~0.8 s; answer audio ~3.5 s (streaming) to ~4.5 s
+(verified) after you stop speaking — the graph's own first token (~2–3 s, mostly
+grading) dominates. In two short spoken conversations on 28 December 2026
+(gpt-6-luna, verified mode, synthesised speech instead of a microphone), the first
+sound came after ~1 s (~3.5 s on follow-ups) and the answers after 8–11 s.
 
 ## Evaluation
 
@@ -124,7 +127,7 @@ paraphrases, follow-ups, compound questions, terms the documents don't use,
 vague openers, small talk, off-topic and not-in-the-documents questions.
 
 ```powershell
-uv run python backend/scripts/eval.py            # ~2-3 min, a few US cents
+uv run python backend/scripts/eval.py            # ~5 min, 1-2 US cents
 uv run python backend/scripts/eval.py --only compound followup -v
 uv run python backend/scripts/eval.py --min-pass 0.9   # exit 1 below 90%
 ```
@@ -135,7 +138,7 @@ while `serve.py` or `voice.py` hold `.qdrant_local`. Parsing is local; the web
 search is a stub (a run that reaches the gate is scored there). Each run
 writes a JSON report to `.voicegraph/eval/results/`.
 
-Latest run (23 December 2026): 32/32. The set was also used to find and fix
+Latest run (28 December 2026, gpt-6-luna): 32/32. The set was also used to find and fix
 problems, so this is a regression check, not a measure of general accuracy. Its runs found and fixed five real issues: a
 chunk found by both parts of a compound question was graded against only the
 first; rewriting a first message could drop the second half of a two-part
@@ -151,14 +154,15 @@ Median time to the first word of the answer, sample documents, typed questions:
 
 | Follow-ups | Shortcut off | Shortcut on | Early search reused |
 |---|---|---|---|
-| Complete on their own (10 questions × 3) | 6.4 s | 4.8 s | 27 of 30 |
-| Depend on earlier messages (5 questions × 3) | 5.8 s | 6.4 s | 0 of 15 |
+| Complete on their own (10 questions × 3) | 7.8 s | 5.3 s | 28 of 30 |
+| Depend on earlier messages (5 questions × 3) | 8.1 s | 7.5 s | 0 of 15 |
 
-Measured on 23 December 2026, alternating which version ran first. The shortcut
-was faster in 25 of 30 pairs in the first group. It isn't used in the second, so
-that difference is ordinary variation between model calls. Absolute times depend
-on how fast the model provider is that day: a smaller test in October 2026 gave
-3.5 s → 2.3 s for the first group.
+Measured on 28 December 2026 with gpt-6-luna, alternating which version ran first.
+The shortcut was faster in 26 of 30 pairs in the first group. It isn't used in the
+second, so that difference is ordinary variation between model calls. Absolute
+times depend on how fast the model provider is that day: with the previous models,
+the first group took 6.4 s → 4.8 s on 23 December and 3.5 s → 2.3 s in a smaller
+test in October.
 
 A similarity-score early exit for
 off-topic questions was measured and rejected: off-topic questions scored up
@@ -312,7 +316,7 @@ curl -N -X POST http://127.0.0.1:8000/chat -H "Content-Type: application/json" \
 > are swapped automatically.
 >
 > **Corpus description (what your documents are about):** built
-> automatically at ingestion — gpt-4o-mini writes a one-line description per
+> automatically at ingestion — `GRADER_MODEL` writes a one-line description per
 > document (once per file version), reconciled with your own optional
 > "what this is about" (your purpose/audience details are kept; if your
 > description clearly doesn't match the content, the sync warns you and a

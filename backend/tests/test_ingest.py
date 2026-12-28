@@ -178,7 +178,7 @@ def test_file_deleted_during_chat_disappears_from_answers(data_dir, client, embe
         grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
         retriever=get_retriever(client, embeddings),
         grader=lambda question, query, doc: True,
-        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
+        contextualizer=lambda question, history: Contextualized(next_step="search", question=question),
         critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
     )
 

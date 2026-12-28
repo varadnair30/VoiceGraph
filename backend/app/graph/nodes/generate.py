@@ -58,11 +58,13 @@ SYSTEM_PROMPT = (
 # they don't use that term" made plain answers end with "This is the term used
 # in the provided context."; an "only if never mentioned" version made it
 # refuse paraphrases. This one: clean on 5 everyday questions (2 runs each)
-# and 3/3 first drafts honest on the CTC question.
+# and 3/3 first drafts honest on the CTC question. "The DOCUMENTS don't use that
+# term" since gpt-6-luna: from "say they don't", it answered "They don't use the
+# term CTC" (4/4) — who is "they", when you hear it?
 OWN_TERMS_INSTRUCTION = (
     "If the question uses a term the chunks don't use (for example a different "
     "name for an amount), never work out a figure for it and never guess how it "
-    "relates to what they say: say they don't use that term, then give the "
+    "relates to what they say: say the documents don't use that term, then give the "
     "closest thing they do state, in their own words (for example a total they "
     "name). When the question only puts something the chunks do describe in "
     "everyday words, answer normally, with no remarks about wording."

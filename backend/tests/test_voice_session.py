@@ -73,7 +73,7 @@ class ScriptedCritic:
 
 
 def clear(question, history):
-    return Contextualized(is_clear=True, question=question)
+    return Contextualized(next_step="search", question=question)
 
 
 def make_graph(*, answers=("Canberra is the capital [1]. It was chosen in 1908.",), grader=None,
@@ -171,7 +171,7 @@ async def test_later_slow_turns_get_a_rotating_filler_after_the_delay():
 async def test_no_filler_on_a_clarifying_question_even_when_slow():
     def slow_unclear(question, history):
         time.sleep(0.3)
-        return Contextualized(is_clear=False, clarifying_question="What does it refer to?")
+        return Contextualized(next_step="ask_back", clarifying_question="What does it refer to?")
 
     voice = FakeVoice()
     await ask(session(make_graph(contextualizer=slow_unclear), voice, filler_delay_s=0.05), "what is it?")
@@ -222,7 +222,7 @@ async def test_an_unclear_gate_reply_is_asked_once_then_treated_as_no():
 async def test_clarifying_questions_are_spoken():
     voice = FakeVoice()
     unclear = lambda question, history: Contextualized(  # noqa: E731
-        is_clear=False, clarifying_question="What does it refer to?"
+        next_step="ask_back", clarifying_question="What does it refer to?"
     )
     await ask(session(make_graph(contextualizer=unclear), voice), "what is it used for?")
 
@@ -362,7 +362,7 @@ async def test_goodbye_ends_the_session():
 
 async def test_small_talk_is_answered_without_a_filler_or_a_search():
     def chatty(question, history):
-        return Contextualized(is_small_talk=True, reply="You're welcome!", is_clear=True)
+        return Contextualized(is_small_talk=True, reply="You're welcome!", next_step="search")
 
     voice = FakeVoice()
     await ask(session(make_graph(contextualizer=chatty), voice, filler_delay_s=0), "thanks a lot")

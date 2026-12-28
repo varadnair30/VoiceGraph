@@ -53,7 +53,7 @@ def graph_with(rewrites, retriever, grader):
         grader_model=GenericFakeChatModel(messages=iter([AIMessage(content="notice period rules")])),
         retriever=retriever,
         grader=grader,
-        contextualizer=lambda question, history: Contextualized(is_clear=True, question=next(rewrites)),
+        contextualizer=lambda question, history: Contextualized(next_step="search", question=next(rewrites)),
         critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
         checkpointer=InMemorySaver(),
     )

@@ -46,7 +46,7 @@ def main() -> None:
         grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
         retriever=FakeRetriever(),
         grader=lambda question, query, doc: True,  # every chunk relevant -> no retry loop
-        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
+        contextualizer=lambda question, history: Contextualized(next_step="search", question=question),
         critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
     )
 

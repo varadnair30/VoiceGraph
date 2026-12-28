@@ -47,7 +47,7 @@ def make_graph(reply: str = "A conditional edge branches on state [1]."):
         grader_model=GenericFakeChatModel(messages=iter([])),  # never called: no rewrites
         retriever=retriever,
         grader=lambda question, query, doc: True,
-        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
+        contextualizer=lambda question, history: Contextualized(next_step="search", question=question),
         critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
     )
     return graph, retriever

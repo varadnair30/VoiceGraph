@@ -111,7 +111,7 @@ def score(case: Case, outcome: Outcome) -> Result:
     if outcome.behaviour not in case.expect:
         failures.append(f"expected {' or '.join(case.expect)}, got {outcome.behaviour}")
     if outcome.behaviour == "answer":
-        text = outcome.answer.lower()
+        text = outcome.answer.lower().replace("’", "'")  # facts are written with a plain apostrophe
         for options in case.facts:
             if not any(option.lower() in text for option in options):
                 failures.append(f"missing fact: one of {options}")

@@ -53,11 +53,11 @@ class ScriptedContextualizer:
 
 
 def clear(question: str) -> Contextualized:
-    return Contextualized(is_clear=True, question=question)
+    return Contextualized(next_step="search", question=question)
 
 
 def unclear(ask_back: str = ASK_BACK) -> Contextualized:
-    return Contextualized(is_clear=False, clarifying_question=ask_back)
+    return Contextualized(next_step="ask_back", clarifying_question=ask_back)
 
 
 def make_graph(contextualizer, checkpointer=None):
@@ -209,6 +209,14 @@ def test_an_unclear_verdict_without_a_vague_reference_is_overruled():
     assert retriever.seen_queries == ["who works in Chennai?"]
 
 
+def test_the_next_step_is_chosen_before_the_rewrite():
+    """Written first, a rewrite lets the model invent a subject and then call the
+    question clear. And a docstring would be sent to the model with the format."""
+    fields = list(Contextualized.model_fields)
+    assert fields.index("next_step") < fields.index("question")
+    assert Contextualized.__doc__ is None
+
+
 def test_file_names_never_reach_the_search_or_the_answer():
     """Live: a rewrite inserted "acme_policy.pdf"; it stuck to the next
     follow-up (wrong document searched) and was read aloud."""
@@ -233,7 +241,7 @@ def test_a_first_message_keeps_the_users_words():
 
 
 def small_talk(reply: str = "You're welcome!") -> Contextualized:
-    return Contextualized(is_small_talk=True, reply=reply, is_clear=True)
+    return Contextualized(is_small_talk=True, reply=reply, next_step="search")
 
 
 def test_small_talk_gets_a_short_reply_and_no_search():
@@ -315,7 +323,7 @@ def test_web_approval_still_resets_on_the_next_question():
 
 
 def compound(question: str, *parts: str) -> Contextualized:
-    return Contextualized(is_clear=True, question=question, parts=list(parts))
+    return Contextualized(next_step="search", question=question, parts=list(parts))
 
 
 @pytest.mark.parametrize(

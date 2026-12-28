@@ -88,15 +88,15 @@ async def load_fillers(tts: FluxTTS, model: str, cache_dir: str | Path) -> dict[
 
 def warm_up_models() -> float:
     """Open the shared OpenAI connections before the first question. Returns seconds taken."""
-    from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+    from langchain_openai import OpenAIEmbeddings
 
     from app.config import settings
+    from app.llm import chat_model
 
     started = time.monotonic()
-    grader = ChatOpenAI(model=settings.grader_model, temperature=0, max_tokens=1)
-    generator = ChatOpenAI(model=settings.generation_model, temperature=0, max_tokens=1)
-    grader.batch(["ok"] * 4)  # the grading node runs 4 calls in parallel
-    generator.invoke("ok")
+    # No max_tokens=1: gpt-6-luna answers that with an error. The reply is a word or two anyway.
+    chat_model(settings.grader_model).batch(["ok"] * 4)  # the grading node runs 4 calls in parallel
+    chat_model(settings.generation_model).invoke("ok")
     OpenAIEmbeddings(model=settings.embedding_model).embed_query("warm up")
     return time.monotonic() - started
 

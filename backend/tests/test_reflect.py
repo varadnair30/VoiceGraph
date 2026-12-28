@@ -65,7 +65,7 @@ def make_graph(critic, *, docs=DOCS, max_generation_retries=None, checkpointer=N
         grader_model=GenericFakeChatModel(messages=iter([])),  # no rewrites expected
         retriever=FakeRetriever(docs),
         grader=lambda question, query, doc: True,
-        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
+        contextualizer=lambda question, history: Contextualized(next_step="search", question=question),
         critic=critic,
         max_retrieval_retries=0,
         max_generation_retries=max_generation_retries,
@@ -188,7 +188,7 @@ def test_clarify_turns_are_never_reflected():
         retriever=FakeRetriever(DOCS),
         grader=lambda question, query, doc: True,
         contextualizer=lambda question, history: Contextualized(
-            is_clear=False, clarifying_question="What does 'it' refer to?"
+            next_step="ask_back", clarifying_question="What does 'it' refer to?"
         ),
         critic=critic,
     )
@@ -209,6 +209,14 @@ def test_a_rejection_quoting_only_gaps_is_overruled():
     for claim in ("The offer letter doesn't say what happens if you don't accept it.",
                   "I don't have enough information to compare them.",
                   "The notice period for trainees is not specified."):
+        assert overrule_false_rejection(rejection(claim)).grounded is True
+
+
+def test_gaps_are_recognised_with_a_curly_apostrophe():
+    """gpt-6-luna writes "doesn’t"; gpt-4o wrote "doesn't"."""
+    for claim in ("The offer letter doesn’t say what happens if you decline it.",
+                  "The documents don’t explicitly state a monthly figure.",
+                  "I can’t confirm that from the letter."):
         assert overrule_false_rejection(rejection(claim)).grounded is True
 
 

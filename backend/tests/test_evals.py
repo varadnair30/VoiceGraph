@@ -46,6 +46,11 @@ def test_facts_need_one_spelling_each_and_a_cited_source():
                                "cited ['handbook.md'], expected one of ['benefits.md']"]
 
 
+def test_facts_match_whichever_apostrophe_the_model_writes():
+    outcome = outcome_from_events([final("The handbook doesn’t mention stock options [1].")])
+    assert score(case(facts=[["doesn't mention"]]), outcome).passed
+
+
 def test_forbidden_text_and_unverified_answers_fail():
     invented = outcome_from_events([final("Your CTC could be 10,20,000.", grounded=False)])
     result = score(case(forbid=[r"10,20,000"]), invented)

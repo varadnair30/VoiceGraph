@@ -91,7 +91,7 @@ def make_app(tmp_path, stt: FakeSTT | None, keyterms=("Canberra",)):
             grader_model=GenericFakeChatModel(messages=iter([])),
             retriever=type("R", (), {"invoke": lambda self, q: list(DOCS)})(),
             grader=lambda question, query, doc: True,
-            contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
+            contextualizer=lambda question, history: Contextualized(next_step="search", question=question),
             critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
             checkpointer=checkpointer,
         )

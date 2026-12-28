@@ -91,7 +91,6 @@ from collections.abc import Callable
 from typing import Literal
 
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, START, StateGraph
 
@@ -115,6 +114,7 @@ from app.graph.nodes.retrieve import make_retrieve_node
 from app.graph.nodes.transform_query import make_transform_query_node
 from app.graph.nodes.web_search import Searcher, WebQueryWriter, make_llm_web_query, make_web_search_node
 from app.graph.state import AgentState
+from app.llm import chat_model
 from app.rag.corpus import CorpusStore
 from app.rag.ingest import document_names
 from app.rag.retriever import get_retriever
@@ -193,8 +193,8 @@ def build_graph(
             "The web-search gate pauses on interrupt(), which needs a checkpointer: "
             "pass checkpointer=... (e.g. InMemorySaver() or SqliteSaver) with searcher=..."
         )
-    model = model or ChatOpenAI(model=settings.generation_model, temperature=0)
-    grader_model = grader_model or ChatOpenAI(model=settings.grader_model, temperature=0)
+    model = model or chat_model(settings.generation_model)
+    grader_model = grader_model or chat_model(settings.grader_model)
     grader = grader or make_llm_grader(grader_model)
     contextualizer = contextualizer or make_llm_contextualizer(grader_model, document_names)
     critic = critic or make_llm_critic(grader_model)

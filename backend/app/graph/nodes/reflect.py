@@ -101,13 +101,14 @@ Critic = Callable[[str, list[Document], str], Reflection]
 
 # A claim that only says the chunks lack something ("the letter doesn't say
 # what happens if...", "I don't have enough information to...") is never a
-# grounding failure — see the Stage 6 note above.
+# grounding failure — see the Stage 6 note above. Both apostrophes: gpt-6-luna
+# writes "doesn’t", gpt-4o wrote "doesn't".
 ABSENCE = re.compile(
-    r"\b(?:does|do|did)(?:n't| not)\s+(?:\w+ly\s+)?"  # "doesn't (explicitly) say"
+    r"\b(?:does|do|did)(?:n['’]t| not)\s+(?:\w+ly\s+)?"  # "doesn't (explicitly) say"
     r"(?:say|specify|mention|state|cover|provide|separate|explain|address|detail|define|clarify|use)\b"
     r"|\bnot (?:\w+ly )?(?:specified|mentioned|stated|covered|provided|detailed|defined|used)\b"
     r"|\b(?:enough|insufficient|no) information\b"
-    r"|\bcan(?:'t|not) (?:say|tell|determine|confirm)\b",
+    r"|\bcan(?:['’]t|not) (?:say|tell|determine|confirm)\b",
     re.IGNORECASE,
 )
 

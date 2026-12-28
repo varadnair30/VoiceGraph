@@ -171,7 +171,7 @@ def test_the_rewriter_reads_the_description_at_runtime(tmp_path):
         grader_model=rewriter,
         retriever=SimpleNamespace(invoke=lambda query: []),
         grader=lambda question, query, doc: False,
-        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
+        contextualizer=lambda question, history: Contextualized(next_step="search", question=question),
         critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
         max_retrieval_retries=1,
         checkpointer=InMemorySaver(),

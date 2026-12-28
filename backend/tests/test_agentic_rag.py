@@ -76,7 +76,7 @@ def make_graph(rule, max_retrieval_retries=None):
         grader=grader,
         # These tests exercise the retrieval loop, so every question is "clear"
         # (QUESTION contains "that", which trips the vagueness pre-filter).
-        contextualizer=lambda question, history: Contextualized(is_clear=True, question=question),
+        contextualizer=lambda question, history: Contextualized(next_step="search", question=question),
         critic=lambda question, documents, answer: Reflection(critique="", grounded=True),
         max_retrieval_retries=max_retrieval_retries,
     )

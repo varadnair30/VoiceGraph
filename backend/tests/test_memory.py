@@ -68,7 +68,7 @@ class StubContextualizer:
     def __call__(self, question, history):
         self.calls.append((question, [m.content for m in history]))
         assert self.standalones, f"unexpected contextualize call for {question!r}"
-        return Contextualized(is_clear=True, question=self.standalones.pop(0))
+        return Contextualized(next_step="search", question=self.standalones.pop(0))
 
 
 def make_graph(
@@ -242,7 +242,7 @@ def test_parts_are_searched_on_the_first_pass_only():
     class PartsContextualizer(StubContextualizer):
         def __call__(self, question, history):
             self.calls.append((question, []))
-            return Contextualized(is_clear=True, question="what is A, and what is B?",
+            return Contextualized(next_step="search", question="what is A, and what is B?",
                                   parts=["what is A?", "what is B?"])
 
     graph, retriever, _ = make_graph(
@@ -268,7 +268,7 @@ def test_each_chunk_is_graded_against_the_part_that_found_it():
 
     class PartsContextualizer(StubContextualizer):
         def __call__(self, question, history):
-            return Contextualized(is_clear=True, question="what is A, and what is B?",
+            return Contextualized(next_step="search", question="what is A, and what is B?",
                                   parts=["what is A?", "what is B?"])
 
     graded = []
@@ -299,7 +299,7 @@ def test_a_chunk_found_by_both_parts_is_kept_if_it_answers_either():
 
     class BothParts(StubContextualizer):
         def __call__(self, question, history):
-            return Contextualized(is_clear=True, question="sick leave, and probation?",
+            return Contextualized(next_step="search", question="sick leave, and probation?",
                                   parts=["how much sick leave?", "how long is probation?"])
 
     graded = []
